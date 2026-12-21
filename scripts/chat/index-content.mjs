@@ -1,5 +1,5 @@
 // Syncs the retrieval index used by the LLM answers. Run it locally after changing project
-// pages, paper texts, or FAQ answers, then commit src/data/chat/generated/vector-ids.json.
+// pages, paper texts, or FAQ answers, then commit the index-specific vector ID manifest.
 //
 //   npm run chat:index -- --dry-run   show the chunks without calling any API
 //   CF_ACCOUNT_ID=... CF_API_TOKEN=... npm run chat:index
@@ -22,8 +22,10 @@ const { stripTags } = await import("../../src/lib/chat/tags.ts");
 
 const dryRun = process.argv.includes("--dry-run");
 const INDEX = process.env.VECTORIZE_INDEX ?? "site-chat";
+if (!/^[a-z0-9-]+$/.test(INDEX)) fail("VECTORIZE_INDEX must use lowercase letters, digits, or hyphens");
 const EMBED_MODEL = "@cf/baai/bge-m3"; // must match EMBED_MODEL in wrangler.jsonc
-const manifestFile = path.join(root, "src/data/chat/generated/vector-ids.json");
+const manifestName = INDEX === "site-chat" ? "vector-ids.json" : `vector-ids.${INDEX}.json`;
+const manifestFile = path.join(root, "src/data/chat/generated", manifestName);
 const MAX_CHARS = { en: 1200, ja: 500, all: 1200 }; // Japanese packs more meaning per character
 
 /* ---------- Reading sources ---------- */

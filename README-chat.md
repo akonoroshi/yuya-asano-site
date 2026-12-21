@@ -389,6 +389,11 @@ git add src/data/chat/generated/vector-ids.json
 
 Rerun after changing project pages, papers, or FAQ answers. Only changed chunks are embedded.
 
+The dev Worker preview uses its own Vectorize index. From the dev branch, run
+`VECTORIZE_INDEX=site-chat-dev npm run chat:index` with the same API credentials
+and commit `src/data/chat/generated/vector-ids.site-chat-dev.json`. Production
+and dev keep separate manifests so each sync updates only its own index.
+
 ### 4. Shino's voice
 
 The Oracle VM, the tunnel, two more Worker secrets, and recording the clips: see

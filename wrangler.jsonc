@@ -15,8 +15,8 @@
   "previews": {
     "observability": { "enabled": true },
     "ai": { "binding": "AI" },
-    // The chat Worker queries the public site corpus without changing the index.
-    "vectorize": [{ "binding": "VECTORIZE", "index_name": "site-chat" }],
+    // Seed this index from the dev branch with VECTORIZE_INDEX=site-chat-dev npm run chat:index.
+    "vectorize": [{ "binding": "VECTORIZE", "index_name": "site-chat-dev" }],
     "ratelimits": [
       { "name": "CHAT_BURST", "namespace_id": "1101", "simple": { "limit": 3, "period": 10 } },
       { "name": "CHAT_SUSTAINED", "namespace_id": "1102", "simple": { "limit": 12, "period": 60 } },
