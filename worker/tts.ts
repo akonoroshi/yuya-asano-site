@@ -23,7 +23,7 @@ import type { Lang, ServerEvent } from "../src/lib/chat/types.ts";
 // enough; it limits how long a copied signature can be replayed.
 const SIGNATURE_TTL_S = 3 * 60;
 const MAX_TEXT = 400;
-const UPSTREAM_TIMEOUT_MS = 20_000;
+const DEFAULT_UPSTREAM_TIMEOUT_MS = 20_000;
 const CACHE_TTL_S = 7 * 24 * 3600;
 
 export const ttsEnabled = (env: ChatEnv) => !!(env.TTS_URL && env.TTS_SERVER_TOKEN && env.TTS_SIGNING_KEY);
@@ -132,6 +132,9 @@ export async function tts(req: Request, env: ChatEnv, ctx: ExecutionContext, url
   const hit = await cache.match(cacheKey);
   if (hit) return hit;
 
+  const requestedTimeout = Number(env.TTS_UPSTREAM_TIMEOUT_MS);
+  const upstreamTimeout = Number.isSafeInteger(requestedTimeout) && requestedTimeout > 0
+    ? Math.min(requestedTimeout, 60_000) : DEFAULT_UPSTREAM_TIMEOUT_MS;
   let upstream: Response;
   try {
     upstream = await fetch(`${env.TTS_URL.replace(/\/$/, "")}/v1/speech`, {
@@ -143,7 +146,7 @@ export async function tts(req: Request, env: ChatEnv, ctx: ExecutionContext, url
         ...accessHeaders(env),
       },
       body: JSON.stringify({ lang, text }),
-      signal: AbortSignal.timeout(UPSTREAM_TIMEOUT_MS),
+      signal: AbortSignal.timeout(upstreamTimeout),
       // Cloudflare Access answers a missing or wrong service token with a redirect to its login
       // page; following it would return HTML as if it were audio.
       redirect: "manual",

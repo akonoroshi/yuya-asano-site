@@ -24,6 +24,7 @@ export interface ChatEnv {
   ALLOWED_ORIGINS: string; // extra comma-separated origins, e.g. a preview URL
 
   // Shino's live voice (see README-voice.md). With TTS_URL empty, replies aren't voiced live.
+  TTS_UPSTREAM_TIMEOUT_MS?: string; // default 20000
   TTS_URL: string; // the TTS server behind Cloudflare Tunnel, e.g. https://tts.yuyaasano.dev
   TTS_SERVER_TOKEN: string; // secret, the same value as on the server
   TTS_SIGNING_KEY: string; // secret, any long random string: signs the sentences /api/tts may voice
