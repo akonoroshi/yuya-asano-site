@@ -20,7 +20,8 @@
     "ratelimits": [
       { "name": "CHAT_BURST", "namespace_id": "1101", "simple": { "limit": 3, "period": 10 } },
       { "name": "CHAT_SUSTAINED", "namespace_id": "1102", "simple": { "limit": 12, "period": 60 } },
-      { "name": "TELEMETRY_LIMIT", "namespace_id": "1103", "simple": { "limit": 10, "period": 60 } }
+      { "name": "TELEMETRY_LIMIT", "namespace_id": "1103", "simple": { "limit": 10, "period": 60 } },
+      { "name": "TTS_LIMIT", "namespace_id": "1104", "simple": { "limit": 40, "period": 60 } }
     ],
     "durable_objects": { "bindings": [{ "name": "BUDGET", "class_name": "Budget" }] },
     "vars": {
@@ -31,7 +32,8 @@
       "GEMINI_THINKING_LEVEL": "minimal",
       "FALLBACK_MODEL": "@cf/meta/llama-3.3-70b-instruct-fp8-fast",
       "DAILY_LLM_LIMIT": "300",
-      "DAILY_FALLBACK_LIMIT": "30"
+      "DAILY_FALLBACK_LIMIT": "30",
+      "TTS_URL": "https://tts.yuyaasano.dev"
     }
   },
   "observability": { "enabled": true },
