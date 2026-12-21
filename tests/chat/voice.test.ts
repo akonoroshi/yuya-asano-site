@@ -11,6 +11,7 @@ let fetches: string[] = [];
 let ttsBodies: { text: string; fp: string }[] = [];
 let clipUnits: string[] = []; // units with a pre-recorded clip
 let ttsStatus = 200;
+let firstTts: Promise<void> | undefined;
 let contextState: "running" | "suspended" = "running";
 
 const g = globalThis as Record<string, unknown>;
@@ -74,6 +75,7 @@ g.fetch = async (url: string, init?: RequestInit) => {
   if (url === "/api/tts") {
     const body = JSON.parse(String(init!.body));
     ttsBodies.push(body);
+    if (ttsBodies.length === 1) await firstTts;
     return new Response(`live:${body.text}`, { status: ttsStatus });
   }
   return new Response("", { status: 404 });
@@ -96,6 +98,7 @@ beforeEach(() => {
   fetches = [];
   ttsBodies = [];
   ttsStatus = 200;
+  firstTts = undefined;
   contextState = "running";
   // A fresh player per test (each one listens on window, so earlier ones are turned off).
   player?.setEnabled(false);
@@ -140,6 +143,26 @@ test("queued voice stays pending through the last clip after the caption ends", 
   } finally {
     win.removeEventListener("character:voice-pending", record);
   }
+});
+
+test("short live units give the first synthesis request priority and play in reply order", async () => {
+  clipUnits = [];
+  let finishFirst!: () => void;
+  firstTts = new Promise<void>((resolve) => { finishFirst = resolve; });
+  const reply = ["The first spoken clause", "and the rest of the answer."];
+  player.setEnabled(true);
+  emit("chat:reply-start", {});
+  for (const text of reply) emit("chat:say", { text, exp: 9e9, sig: "sig", shortSpeech: true });
+  emit("chat:reply-end");
+  try {
+    await until(() => ttsBodies.length > 0);
+    assert.deepEqual(ttsBodies.map(({ text }) => text), reply.slice(0, 1));
+    assert.deepEqual(played, []);
+  } finally {
+    finishFirst();
+  }
+  await until(() => events.includes("character:speech-end"));
+  assert.deepEqual(played, reply.map((text) => `live:${text}`));
 });
 
 test("an LLM reply: the filler first, then each signed sentence (a clip if there is one, else live)", async () => {

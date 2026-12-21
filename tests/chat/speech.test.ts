@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { SpeechSegmenter, speechKey, speechText, speechUnits } from "../../src/lib/chat/speech.ts";
+import { SpeechSegmenter, speechKey, speechText, speechUnits, spokenSpans } from "../../src/lib/chat/speech.ts";
 import { faq } from "../../src/data/chat/faq.ts";
 import { parseTags } from "../../src/lib/chat/tags.ts";
 import { SayStream, tts } from "../../worker/tts.ts";
@@ -77,6 +77,34 @@ test("streamed text gives exactly the units of the whole text, however it's chun
       }
       got.push(...seg.flush());
       assert.deepEqual(got, speechUnits(lang, text));
+    }
+  }
+});
+
+test("short live speech can start before a long sentence finishes and keeps the caption boundaries", async () => {
+  const text = "Yuya Asano uses AI to support classroom discussion and paired programming through various projects, including the development of Emma, a teachable robot that students teach math to, and the creation of an LLM agent harness that facilitates conversation and learning.";
+  const expected = speechUnits("en", text, true);
+  assert.ok(expected[0].length <= 56);
+  assert.ok(expected.slice(1).every((unit) => unit.length <= 136));
+  assert.equal(expected.join(" "), text);
+  assert.deepEqual(spokenSpans("en", text, true).map(({ unit }) => unit), expected);
+
+  const { env } = mockEnv(() => new Response("x"));
+  const stream = new SayStream(env, "en", true);
+  const opening = await stream.push(text.slice(0, 80));
+  assert.deepEqual(opening.map((event) => event.type === "say" && event.text), [expected[0]]);
+  const rest = [...await stream.push(text.slice(80)), ...await stream.flush()];
+  assert.deepEqual([...opening, ...rest].map((event) => event.type === "say" && event.text), expected);
+
+  for (const [lang, reply] of [
+    ["en", text],
+    ["ja", "浅野は生徒同士の対話を支えるために教育用の会話エージェントを開発しました。教室での議論や協働学習を分析し、学習者の発言に合った支援を提供する方法も研究しています。"],
+  ] as const) {
+    for (const step of [1, 3, 7, 16]) {
+      const segmenter = new SpeechSegmenter(lang, true);
+      const units = [];
+      for (let i = 0; i < reply.length; i += step) units.push(...segmenter.push(reply.slice(i, i + step)));
+      assert.deepEqual([...units, ...segmenter.flush()], speechUnits(lang, reply, true));
     }
   }
 });

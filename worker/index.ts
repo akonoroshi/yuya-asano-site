@@ -14,7 +14,7 @@
 // POST /api/tts: voices one signed sentence through the TTS server (see tts.ts).
 import { canned, pick, systemPrompt, type Passage } from "./prompt.ts";
 import { gemini, workersAi } from "./llm.ts";
-import { SayStream, tts } from "./tts.ts";
+import { SayStream, tts, ttsEnabled } from "./tts.ts";
 import { rerank } from "./rerank.ts";
 import type { ChatEnv } from "./env.ts";
 import type { ApiErrorCode, ChatMessage, Lang, Link, ServerEvent } from "../src/lib/chat/types.ts";
@@ -152,7 +152,8 @@ async function chat(req: Request, env: ChatEnv, ctx: ExecutionContext, url: URL)
       let provider = "gemini";
       let answer = "";
       let failure: string | undefined;
-      const say = new SayStream(env, lang);
+      const shortSpeech = env.TTS_SHORT_SPEECH === "true" && ttsEnabled(env);
+      const say = new SayStream(env, lang, shortSpeech);
       // Each chunk goes out as text first; a sentence's "say" event follows once it's complete.
       const write = async (t: string) => {
         answer += t;
@@ -160,7 +161,7 @@ async function chat(req: Request, env: ChatEnv, ctx: ExecutionContext, url: URL)
         for (const ev of await say.push(t)) await send(ev);
       };
       try {
-        await send({ type: "meta", mode: "llm", sources, related });
+        await send({ type: "meta", mode: "llm", sources, related, ...(shortSpeech && { shortSpeech }) });
         try {
           for await (const t of gemini(env, system, messages)) await write(t);
         } catch (e) {

@@ -76,10 +76,10 @@ export class SayStream {
   private units: SpeechSegmenter;
   private on: boolean;
 
-  constructor(env: ChatEnv, lang: Lang) {
+  constructor(env: ChatEnv, lang: Lang, shortSpeech = false) {
     this.env = env;
     this.lang = lang;
-    this.units = new SpeechSegmenter(lang);
+    this.units = new SpeechSegmenter(lang, shortSpeech);
     this.on = ttsEnabled(env);
   }
 
