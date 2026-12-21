@@ -55,6 +55,7 @@ function CharacterView({ slot, pending }: { slot: HTMLElement; pending: Event[] 
     };
     const onOpen = (event: Event) => {
       if ((event as CustomEvent<{ slot?: HTMLElement }>).detail?.slot !== slot) return;
+      if (!loadedOnce.current) slot.dataset.characterState = "loading";
       setActive(true);
     };
     const onClose = () => {
@@ -62,6 +63,7 @@ function CharacterView({ slot, pending }: { slot: HTMLElement; pending: Event[] 
         setActive(false);
         setSpeaking(false);
         delete slot.dataset.characterLoaded;
+        delete slot.dataset.characterState;
         loadedOnce.current = false;
         analyser.current = undefined;
         audioLevel.current = 0;
@@ -170,6 +172,7 @@ function CharacterView({ slot, pending }: { slot: HTMLElement; pending: Event[] 
       if (loadedOnce.current || !renderSafe) return;
       loadedOnce.current = true;
       slot.dataset.characterLoaded = "";
+      delete slot.dataset.characterState;
       window.dispatchEvent(new CustomEvent("character:loaded"));
     },
   };
@@ -177,9 +180,11 @@ function CharacterView({ slot, pending }: { slot: HTMLElement; pending: Event[] 
 }
 
 export function mountCharacter(slot: HTMLElement, pending: Event[]) {
-  if (!("preparedFramesOnly" in AvatarStage) || AvatarStage.preparedFramesOnly !== true) return;
+  if (!("preparedFramesOnly" in AvatarStage) || AvatarStage.preparedFramesOnly !== true) {
+    throw new Error("The shared avatar stage does not support certified Shino playback");
+  }
   const host = slot.querySelector<HTMLElement>("[data-character-mount]");
-  if (!host) return;
+  if (!host) throw new Error("The Shino mount element is missing");
   const root = createRoot(host);
   flushSync(() => root.render(createElement(CharacterView, { slot, pending })));
 }

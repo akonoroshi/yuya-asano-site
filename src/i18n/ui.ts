@@ -35,6 +35,8 @@ const en = {
   chatLauncherHintProject: "Ask me about this project",
   companionName: "Shino",
   chatCharacterRole: "Yuya's AI companion",
+  chatCharacterLoading: "Loading Shino…",
+  chatCharacterUnavailable: "Shino’s animation couldn’t load. You can still chat.",
   chatNoScript: "The chat needs JavaScript. You can still browse everything in the",
 };
 
@@ -68,6 +70,8 @@ const ja: Record<keyof typeof en, string> = {
   chatLauncherHintProject: "このプロジェクトについて聞いてください",
   companionName: "しの",
   chatCharacterRole: "浅野のAIコンパニオン",
+  chatCharacterLoading: "しのを読み込み中…",
+  chatCharacterUnavailable: "しののアニメーションを読み込めませんでした。チャットは引き続き使えます。",
   chatNoScript: "チャットにはJavaScriptが必要です。すべての内容は次のページでご覧いただけます：",
 };
 
