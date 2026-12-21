@@ -76,10 +76,10 @@ export class SayStream {
   private units: SpeechSegmenter;
   private on: boolean;
 
-  constructor(env: ChatEnv, lang: Lang, shortSpeech = false) {
+  constructor(env: ChatEnv, lang: Lang, sentenceSpeech = false) {
     this.env = env;
     this.lang = lang;
-    this.units = new SpeechSegmenter(lang, shortSpeech);
+    this.units = new SpeechSegmenter(lang, sentenceSpeech);
     this.on = ttsEnabled(env);
   }
 
@@ -95,7 +95,9 @@ export class SayStream {
   }
 
   private sign(units: string[]): Promise<ServerEvent[]> {
-    return Promise.all(units.map((u) => signUnit(this.env, this.lang, u)));
+    // An over-limit sentence still appears in the caption. Voicing a fragment would
+    // introduce a pause inside the sentence, and the gateway cannot voice it intact.
+    return Promise.all(units.filter((unit) => unit.length <= MAX_TEXT).map((unit) => signUnit(this.env, this.lang, unit)));
   }
 }
 

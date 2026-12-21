@@ -35,7 +35,7 @@
       "DAILY_FALLBACK_LIMIT": "30",
       "TTS_URL": "https://tts.yuyaasano.dev",
       "TTS_UPSTREAM_TIMEOUT_MS": "60000",
-      "TTS_SHORT_SPEECH": "true"
+      "TTS_SENTENCE_SPEECH": "true"
     }
   },
   "observability": { "enabled": true },

@@ -42,7 +42,7 @@ export class CaptionPacer {
   private clock: PacerClock;
   private cfg: typeof PACER_CONFIG;
 
-  shortSpeech = false;
+  sentenceSpeech = false;
 
   private text = "";
   private final = false;
@@ -71,7 +71,7 @@ export class CaptionPacer {
   update(text: string, final: boolean) {
     this.text = text;
     this.final = final;
-    this.spans = spokenSpans(this.lang, text, this.shortSpeech);
+    this.spans = spokenSpans(this.lang, text, this.sentenceSpeech);
     this.tick();
   }
 

@@ -81,20 +81,21 @@ test("streamed text gives exactly the units of the whole text, however it's chun
   }
 });
 
-test("short live speech can start before a long sentence finishes and keeps the caption boundaries", async () => {
-  const text = "Yuya Asano uses AI to support classroom discussion and paired programming through various projects, including the development of Emma, a teachable robot that students teach math to, and the creation of an LLM agent harness that facilitates conversation and learning.";
-  const expected = speechUnits("en", text, true);
-  assert.ok(expected[0].length <= 56);
-  assert.ok(expected.slice(1).every((unit) => unit.length <= 136));
-  assert.equal(expected.join(" "), text);
-  assert.deepEqual(spokenSpans("en", text, true).map(({ unit }) => unit), expected);
+test("dev live speech waits for complete sentences and keeps the caption boundaries", async () => {
+  const first = "Yuya Asano uses AI to support classroom discussion and paired programming through various projects: Emma is one example.";
+  const second = "He also builds conversation agents.";
+  const text = `${first} ${second}`;
+  assert.deepEqual(speechUnits("en", text, true), [first, second]);
+  assert.deepEqual(spokenSpans("en", text, true).map(({ unit }) => unit), [first, second]);
 
   const { env } = mockEnv(() => new Response("x"));
   const stream = new SayStream(env, "en", true);
-  const opening = await stream.push(text.slice(0, 80));
-  assert.deepEqual(opening.map((event) => event.type === "say" && event.text), [expected[0]]);
-  const rest = [...await stream.push(text.slice(80)), ...await stream.flush()];
-  assert.deepEqual([...opening, ...rest].map((event) => event.type === "say" && event.text), expected);
+  assert.deepEqual(await stream.push(first.slice(0, 80)), []);
+  assert.deepEqual(await stream.push(first.slice(80)), []);
+  const opening = await stream.push(` ${second.slice(0, 2)}`);
+  assert.deepEqual(opening.map((event) => event.type === "say" && event.text), [first]);
+  const rest = [...await stream.push(second.slice(2)), ...await stream.flush()];
+  assert.deepEqual(rest.map((event) => event.type === "say" && event.text), [second]);
 
   for (const [lang, reply] of [
     ["en", text],
@@ -107,6 +108,20 @@ test("short live speech can start before a long sentence finishes and keeps the 
       assert.deepEqual([...units, ...segmenter.flush()], speechUnits(lang, reply, true));
     }
   }
+});
+
+test("dev keeps long sentences intact and leaves over-limit ones in the caption", async () => {
+  const long = "The projects include " + "collaborative learning, ".repeat(11) + "and tutoring.";
+  const overLimit = "The research covers " + "classroom learning, ".repeat(22) + "and more.";
+  const last = "Ask Shino for examples.";
+  const text = `${long} ${overLimit} ${last}`;
+  assert.ok(long.length > 280 && long.length <= 400);
+  assert.ok(overLimit.length > 400);
+  assert.deepEqual(spokenSpans("en", text, true).map(({ unit }) => unit), [long, overLimit, last]);
+  const { env } = mockEnv(() => new Response("x"));
+  const stream = new SayStream(env, "en", true);
+  const events = [...await stream.push(text), ...await stream.flush()];
+  assert.deepEqual(events.map((event) => event.type === "say" && event.text), [long, last]);
 });
 
 test("clip keys depend on the voice fingerprint, the language, and the exact unit", async () => {

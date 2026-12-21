@@ -54,7 +54,7 @@ export type RouteResult =
 
 /** Events the Worker streams back (server-sent events, one JSON object per event). */
 export type ServerEvent =
-  | { type: "meta"; mode: "llm" | "canned"; reason?: "offtopic"; sources?: Link[]; related?: string[]; shortSpeech?: boolean }
+  | { type: "meta"; mode: "llm" | "canned"; reason?: "offtopic"; sources?: Link[]; related?: string[]; sentenceSpeech?: boolean }
   | { type: "delta"; text: string }
   /** One unit of the reply to speak (speech.ts), signed so /api/tts only voices the site's own replies. */
   | { type: "say"; text: string; exp: number; sig: string }

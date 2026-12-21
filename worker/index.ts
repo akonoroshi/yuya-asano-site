@@ -136,7 +136,8 @@ async function chat(req: Request, env: ChatEnv, ctx: ExecutionContext, url: URL)
   const sources: Link[] = passages
     .filter((p) => p.url && !seen.has(p.url) && seen.add(p.url))
     .map((p) => ({ label: p.title, href: p.url }));
-  const system = systemPrompt(lang, passages);
+  const sentenceSpeech = env.TTS_SENTENCE_SPEECH === "true" && ttsEnabled(env);
+  const system = systemPrompt(lang, passages, sentenceSpeech);
   // FAQ answers among the matches become the follow-up chips after this answer (free for the browser).
   const related = [
     ...new Set(matches.slice(0, RELATED_K).map((m) => (m.metadata as Record<string, string> | undefined)?.faqId).filter((x): x is string => !!x)),
@@ -152,8 +153,7 @@ async function chat(req: Request, env: ChatEnv, ctx: ExecutionContext, url: URL)
       let provider = "gemini";
       let answer = "";
       let failure: string | undefined;
-      const shortSpeech = env.TTS_SHORT_SPEECH === "true" && ttsEnabled(env);
-      const say = new SayStream(env, lang, shortSpeech);
+      const say = new SayStream(env, lang, sentenceSpeech);
       // Each chunk goes out as text first; a sentence's "say" event follows once it's complete.
       const write = async (t: string) => {
         answer += t;
@@ -161,7 +161,7 @@ async function chat(req: Request, env: ChatEnv, ctx: ExecutionContext, url: URL)
         for (const ev of await say.push(t)) await send(ev);
       };
       try {
-        await send({ type: "meta", mode: "llm", sources, related, ...(shortSpeech && { shortSpeech }) });
+        await send({ type: "meta", mode: "llm", sources, related, ...(sentenceSpeech && { sentenceSpeech }) });
         try {
           for await (const t of gemini(env, system, messages)) await write(t);
         } catch (e) {

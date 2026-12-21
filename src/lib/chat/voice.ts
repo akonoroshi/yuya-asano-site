@@ -90,7 +90,7 @@ export class VoicePlayer {
     on("chat:filler", (d) => this.on && this.open && typeof d.text === "string" && this.addText(d.text));
     on("chat:say", (d) => {
       if (this.on && this.open && typeof d.text === "string" && typeof d.exp === "number" && typeof d.sig === "string") {
-        this.addLive(d.text, d.exp, d.sig, d.shortSpeech === true);
+        this.addLive(d.text, d.exp, d.sig, d.sentenceSpeech === true);
       }
     });
     on("chat:reply-error", (d) => this.on && this.open && typeof d.text === "string" && this.addText(d.text));
@@ -208,7 +208,7 @@ export class VoicePlayer {
     for (const unit of speechUnits(this.lang, text)) this.push(unit, this.clip(unit));
   }
 
-  private addLive(unit: string, exp: number, sig: string, shortSpeech: boolean) {
+  private addLive(unit: string, exp: number, sig: string, sentenceSpeech: boolean) {
     const gen = this.gen;
     const load = async () => {
       if (gen !== this.gen) return null;
@@ -218,8 +218,8 @@ export class VoicePlayer {
     };
     // The server synthesizes one clip per language at a time. Prioritize the
     // opening clip and start preparing the next as soon as that one arrives.
-    const buffer = shortSpeech ? this.pendingSynthesis.then(load) : load();
-    if (shortSpeech) this.pendingSynthesis = buffer.then(() => {}, () => {});
+    const buffer = sentenceSpeech ? this.pendingSynthesis.then(load) : load();
+    if (sentenceSpeech) this.pendingSynthesis = buffer.then(() => {}, () => {});
     this.push(unit, buffer);
   }
 

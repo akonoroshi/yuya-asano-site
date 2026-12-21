@@ -588,7 +588,7 @@ export class ChatController {
       pacer.stop();
       pending.splice(0).forEach(emitTag);
     };
-    let shortSpeech = false;
+    let sentenceSpeech = false;
     try {
       for await (const ev of streamChat({ lang: this.lang, messages: this.history.slice(-HISTORY_SENT) }, inflight.abort.signal)) {
         if (inflight.retracted) break;
@@ -596,14 +596,14 @@ export class ChatController {
         if (ev.type === "meta") {
           sources = ev.sources ?? [];
           related = ev.related ?? [];
-          shortSpeech = ev.shortSpeech === true;
-          if (pacer) pacer.shortSpeech = shortSpeech;
+          sentenceSpeech = ev.sentenceSpeech === true;
+          if (pacer) pacer.sentenceSpeech = sentenceSpeech;
         }
         else if (ev.type === "delta") {
           tagged += ev.text;
           write(tags.push(ev.text));
         }
-        else if (ev.type === "say") emit("chat:say", { text: ev.text, exp: ev.exp, sig: ev.sig, shortSpeech });
+        else if (ev.type === "say") emit("chat:say", { text: ev.text, exp: ev.exp, sig: ev.sig, sentenceSpeech });
         else if (ev.type === "error") {
           failed = true;
           errorText = this.strings.errors[ev.code === "interrupted" ? "interrupted" : "unavailable"];

@@ -12,8 +12,7 @@ import type { Lang } from "./types.ts";
 
 /** Longest unit sent to the TTS server; longer sentences are cut at a comma or a space. */
 export const MAX_UNIT: Record<Lang, number> = { en: 280, ja: 110 };
-const LIVE_FIRST_UNIT: Record<Lang, number> = { en: 56, ja: 32 };
-const LIVE_UNIT: Record<Lang, number> = { en: 136, ja: 64 };
+
 
 const LINK_RE = /\[([^\]]+)\]\(((?:https?:\/\/|\/)[^)\s]+)\)/g; // same as the caption's renderText
 const URL_RE = /\bhttps?:\/\/[^\s)]+/g;
@@ -102,11 +101,11 @@ function spokenWithMap(lang: Lang, text: string): { spoken: string; map: number[
  * Where each spoken unit is in the displayed text: `end` is the index in `text` where its
  * caption is complete. Units are exactly speechUnits(lang, text), in order.
  */
-export function spokenSpans(lang: Lang, text: string, shortSpeech = false): { unit: string; end: number }[] {
+export function spokenSpans(lang: Lang, text: string, sentenceSpeech = false): { unit: string; end: number }[] {
   const { spoken, map } = spokenWithMap(lang, text);
   const spans: { unit: string; end: number }[] = [];
   let from = 0;
-  for (const unit of speechUnits(lang, text, shortSpeech)) {
+  for (const unit of speechUnits(lang, text, sentenceSpeech)) {
     const i = spoken.indexOf(unit, from);
     if (i < 0) break; // can't happen: units are pieces of the spoken text
     from = i + unit.length;
@@ -119,14 +118,12 @@ export function spokenSpans(lang: Lang, text: string, shortSpeech = false): { un
 
 const trimmedEnd = (text: string) => text.replace(/\s+$/, "").length;
 
-/** Splits spoken text into units: sentences, with very long ones cut at a comma. */
-export function speechUnits(lang: Lang, text: string, shortSpeech = false): string[] {
+/** Keeps live sentences intact in sentenceSpeech mode. The clip catalog uses length-limited units. */
+export function speechUnits(lang: Lang, text: string, sentenceSpeech = false): string[] {
   const spoken = speechText(lang, text);
   if (!spoken) return [];
-  const sentences = lang === "ja" ? splitJa(spoken) : splitEn(spoken);
-  const max = shortSpeech ? LIVE_UNIT[lang] : MAX_UNIT[lang];
-  return sentences.flatMap((sentence, index) => cutLong(lang, sentence, max,
-    shortSpeech && index === 0 ? LIVE_FIRST_UNIT[lang] : max))
+  const sentences = lang === "ja" ? splitJa(spoken) : splitEn(spoken, sentenceSpeech);
+  return (sentenceSpeech ? sentences : sentences.flatMap((sentence) => cutLong(lang, sentence, MAX_UNIT[lang])))
     .filter((unit) => /[\p{L}\p{N}]/u.test(unit));
 }
 
@@ -137,10 +134,12 @@ export function speechUnits(lang: Lang, text: string, shortSpeech = false): stri
  */
 const EN_END = /([.!?…:]+["”’)\]]*)\s+(?=["“‘(\[]?[A-Z0-9])/g;
 
-function splitEn(s: string): string[] {
+const EN_SENTENCE_END = /([.!?…]+["”’)\]]*)\s+(?=["“‘(\[]?[A-Z0-9])/g;
+
+function splitEn(s: string, sentenceSpeech: boolean): string[] {
   const out: string[] = [];
   let start = 0;
-  for (const m of s.matchAll(EN_END)) {
+  for (const m of s.matchAll(sentenceSpeech ? EN_SENTENCE_END : EN_END)) {
     const end = m.index! + m[1].length;
     const piece = s.slice(start, end);
     if (m[1].startsWith(".") && !m[1].startsWith("..") && notSentenceEnd(piece)) continue;
@@ -171,14 +170,14 @@ function splitJa(s: string): string[] {
   return out.filter(Boolean);
 }
 
-function cutLong(lang: Lang, s: string, remainingMax: number, max = remainingMax): string[] {
+function cutLong(lang: Lang, s: string, max: number): string[] {
   if (s.length <= max) return [s];
   const head = s.slice(0, max);
   // Prefer the last comma (or similar) in the first `max` characters, then a space.
   let cut = Math.max(...[...head.matchAll(/[,、，;；:：—]/g)].map((m) => m.index! + 1), -1);
   if (cut < max * 0.3 && lang === "en") cut = head.lastIndexOf(" ");
   if (cut < max * 0.3) cut = max;
-  return [s.slice(0, cut).trim(), ...cutLong(lang, s.slice(cut).trim(), remainingMax)].filter(Boolean);
+  return [s.slice(0, cut).trim(), ...cutLong(lang, s.slice(cut).trim(), max)].filter(Boolean);
 }
 
 /**
@@ -190,16 +189,16 @@ export class SpeechSegmenter {
   private lang: Lang;
   private text = "";
   private emitted = 0;
-  private shortSpeech: boolean;
+  private sentenceSpeech: boolean;
 
-  constructor(lang: Lang, shortSpeech = false) {
+  constructor(lang: Lang, sentenceSpeech = false) {
     this.lang = lang;
-    this.shortSpeech = shortSpeech;
+    this.sentenceSpeech = sentenceSpeech;
   }
 
   push(chunk: string): string[] {
     this.text += chunk;
-    const units = speechUnits(this.lang, this.text, this.shortSpeech);
+    const units = speechUnits(this.lang, this.text, this.sentenceSpeech);
     // The last unit may still grow. (With trailing text after a sentence end, the last unit is
     // the new sentence; without it, the sentence itself might not be over: "No. 7" vs "No.")
     const ready = units.slice(this.emitted, Math.max(this.emitted, units.length - 1));
@@ -208,7 +207,7 @@ export class SpeechSegmenter {
   }
 
   flush(): string[] {
-    const units = speechUnits(this.lang, this.text, this.shortSpeech);
+    const units = speechUnits(this.lang, this.text, this.sentenceSpeech);
     const rest = units.slice(this.emitted);
     this.emitted = units.length;
     return rest;

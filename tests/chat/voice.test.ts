@@ -145,14 +145,14 @@ test("queued voice stays pending through the last clip after the caption ends", 
   }
 });
 
-test("short live units give the first synthesis request priority and play in reply order", async () => {
+test("live sentences give the first synthesis request priority and play in reply order", async () => {
   clipUnits = [];
   let finishFirst!: () => void;
   firstTts = new Promise<void>((resolve) => { finishFirst = resolve; });
   const reply = ["The first spoken clause", "and the rest of the answer."];
   player.setEnabled(true);
   emit("chat:reply-start", {});
-  for (const text of reply) emit("chat:say", { text, exp: 9e9, sig: "sig", shortSpeech: true });
+  for (const text of reply) emit("chat:say", { text, exp: 9e9, sig: "sig", sentenceSpeech: true });
   emit("chat:reply-end");
   try {
     await until(() => ttsBodies.length > 0);
