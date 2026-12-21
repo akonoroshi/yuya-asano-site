@@ -2,7 +2,10 @@
 import { defineConfig } from "astro/config";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { characterCheckout } from "./scripts/character-checkout.mjs";
+import { characterCheckout, characterStage, requirePreparedFrames, shinoPreparedExitSeconds, shinoWebsiteMotion } from "./scripts/character-checkout.mjs";
+
+const shinoExitSeconds = shinoPreparedExitSeconds();
+const shinoAnimation = Object.keys(shinoExitSeconds).length > 0;
 
 export default defineConfig({
   // Set the base URL for the site.
@@ -16,15 +19,37 @@ export default defineConfig({
     defaultLocale: "en",
     routing: { prefixDefaultLocale: false },
   },
-  vite: characterCheckout ? {
-    resolve: {
-      alias: {
-        "@tonari/characters/react": join(characterCheckout, "src/react.ts"),
-        "@tonari/characters/gestures": join(characterCheckout, "src/gestures.ts"),
-        "@tonari/characters/models": join(characterCheckout, "src/models/bundled.ts"),
-      },
-      dedupe: ["react", "react-dom", "three"],
+  vite: {
+    define: {
+      __SHINO_CERTIFIED_PLAYBACK__: JSON.stringify(shinoAnimation),
+      __SHINO_WEBSITE_MOTION__: JSON.stringify(shinoWebsiteMotion),
+      __SHINO_PREPARED_EXIT_SECONDS__: JSON.stringify(shinoExitSeconds),
     },
-    server: { fs: { allow: [fileURLToPath(new URL(".", import.meta.url)), characterCheckout] } },
-  } : undefined,
+    ...(shinoAnimation && {
+      optimizeDeps: { exclude: ["@tonari/characters/react"] },
+      plugins: [{
+        name: "shino-prepared-playback",
+        enforce: "pre",
+        transform(source, id) {
+          if (id !== characterStage) return;
+          const prepared = requirePreparedFrames(source);
+          if (!prepared) throw new Error("The shared avatar stage does not support certified Shino playback");
+          return prepared;
+        },
+      }],
+    }),
+    resolve: {
+      dedupe: ["react", "react-dom", "three"],
+      ...(characterCheckout && {
+        alias: {
+          "@tonari/characters/react": join(characterCheckout, "src/react.ts"),
+          "@tonari/characters/gestures": join(characterCheckout, "src/gestures.ts"),
+          "@tonari/characters/models": join(characterCheckout, "src/models/bundled.ts"),
+        },
+      }),
+    },
+    ...(characterCheckout && {
+      server: { fs: { allow: [fileURLToPath(new URL(".", import.meta.url)), characterCheckout] } },
+    }),
+  },
 });

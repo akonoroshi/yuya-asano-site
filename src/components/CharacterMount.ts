@@ -1,27 +1,32 @@
-import { createElement, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { createElement, useEffect, useLayoutEffect, useRef, useState, type ComponentProps } from "react";
 import { flushSync } from "react-dom";
 import { createRoot } from "react-dom/client";
 import { AvatarStage, createStudyRoom } from "@tonari/characters/react";
-import { CompanionMotion, armFoldTags, internalIntents, publicIntents } from "@tonari/characters/gestures";
-import { createBundledModels } from "@tonari/characters/models";
-import type { AvatarMood, Intent, Mood } from "@tonari/characters/gestures";
+import { armFoldTags, gestureLibrary, internalIntents, palmsTogetherGesture, publicIntents, type Intent, type Mood } from "@tonari/characters/gestures";
 import { characterEvents } from "../lib/chat/character-events";
-import { curatedHoldReleaseTags, isCuratedHoldTag, type CuratedHoldTag } from "../lib/chat/tags";
+import { ShinoMotion } from "../lib/chat/shino-motion";
+import { isCuratedHoldTag } from "../lib/chat/tags";
+import { shinoModel, foldHoldTiming } from "./shino-prepared-model";
 
-const assetBase = "/characters/avatars";
 const seatedAnimationUrl = "/characters/animations/study-seated.vrma";
-const model = createBundledModels(assetBase).find((item) => item.id === "shino")!;
 const knownIntents = new Set<Intent>([...publicIntents, ...internalIntents]);
 const moods = new Set<Mood>(["neutral", "focused", "happy", "concerned", "relaxed"]);
-const avatarMood = (value: Mood): AvatarMood =>
+declare const __SHINO_PREPARED_EXIT_SECONDS__: Readonly<Record<string, number>>;
+
+const createShinoMotion = () => new ShinoMotion(__SHINO_PREPARED_EXIT_SECONDS__, {
+  ...(Object.hasOwn(__SHINO_PREPARED_EXIT_SECONDS__, palmsTogetherGesture.id)
+    ? { gestures: [...gestureLibrary, palmsTogetherGesture] } : {}),
+  ...(foldHoldTiming ? { preparedHoldTiming: foldHoldTiming } : {}),
+});
+const avatarMood = (value: Mood): ComponentProps<typeof AvatarStage>["mood"] =>
   value === "happy" ? "happy" : value === "focused" || value === "concerned" ? "thinking"
     : value === "relaxed" ? "encourage" : "neutral";
 
-type TagDetail = { kind?: string; name?: string; strength?: number };
+type TagDetail = { kind?: string; name?: string; strength?: number; variation?: "gentle" };
 type SpeechDetail = { analyser?: AnalyserNode };
 
 function CharacterView({ slot, pending }: { slot: HTMLElement; pending: Event[] }) {
-  const motion = useMemo(() => new CompanionMotion(), []);
+  const [motion, setMotion] = useState(createShinoMotion);
   const audioLevel = useRef(0);
   const analyser = useRef<AnalyserNode | undefined>(undefined);
   const loadedOnce = useRef(false);
@@ -35,23 +40,16 @@ function CharacterView({ slot, pending }: { slot: HTMLElement; pending: Event[] 
   useLayoutEffect(() => {
     let replyInProgress = false;
     let voicePending = false;
-    const applyCuratedHold = (tag: CuratedHoldTag, now = performance.now() / 1000) => {
-      if ("applyGestureHoldTag" in motion && typeof motion.applyGestureHoldTag === "function") {
-        motion.applyGestureHoldTag(tag, now);
-      }
-    };
-    const releaseCuratedHolds = (now = performance.now() / 1000) => {
-      for (const tag of curatedHoldReleaseTags) applyCuratedHold(tag, now);
-    };
+    let interrupted = false;
     const settleMood = () => {
       if ("setMood" in motion && typeof motion.setMood === "function") motion.setMood("relaxed");
       setMood("relaxed");
     };
     const updateReplyState = () => {
-      const inProgress = replyInProgress || voicePending;
+      const inProgress = !interrupted && (replyInProgress || voicePending);
       setSpeaking(inProgress);
       if (!inProgress) {
-        releaseCuratedHolds();
+        motion.releaseHolds();
         settleMood();
       }
     };
@@ -67,30 +65,27 @@ function CharacterView({ slot, pending }: { slot: HTMLElement; pending: Event[] 
         loadedOnce.current = false;
         analyser.current = undefined;
         audioLevel.current = 0;
-        replyInProgress = false;
-        voicePending = false;
-        const now = performance.now() / 1000;
-        motion.applyArmFoldTag("cross_arms_release", now);
-        releaseCuratedHolds(now);
-        motion.interrupt(now);
-        settleMood();
+        setMotion(createShinoMotion);
+        setMood("relaxed");
       }
     };
     const onTag = (event: Event) => {
+      if (interrupted) return;
       const detail = (event as CustomEvent<TagDetail>).detail;
       if (detail?.kind === "emo" && moods.has(detail.name as Mood)) {
         setMood(detail.name as Mood);
       } else if (detail?.kind === "act" && armFoldTags.includes(detail.name as (typeof armFoldTags)[number])) {
-        motion.applyArmFoldTag(detail.name as (typeof armFoldTags)[number], performance.now() / 1000);
+        motion.hold(detail.name as (typeof armFoldTags)[number]);
       } else if (detail?.kind === "act" && isCuratedHoldTag(detail.name)) {
-        applyCuratedHold(detail.name);
+        motion.hold(detail.name);
       } else if (detail?.kind === "act" && knownIntents.has(detail.name as Intent)) {
-        motion.event(detail.name as Intent, 0.7, 60, "speech", "conversation", performance.now() / 1000);
+        motion.enqueue(detail.name as Intent, detail.name === "take_break" ? detail.variation : undefined);
       }
     };
     const onReplyStart = () => {
       replyInProgress = true;
-      motion.releaseReplyWait(performance.now() / 1000);
+      interrupted = false;
+      motion.clearListeningCues();
       setSpeaking(true);
     };
     const onReplyEnd = () => {
@@ -98,6 +93,7 @@ function CharacterView({ slot, pending }: { slot: HTMLElement; pending: Event[] 
       updateReplyState();
     };
     const onSpeechStart = (event: Event) => {
+      if (interrupted) return;
       analyser.current = (event as CustomEvent<SpeechDetail>).detail?.analyser;
       setSpeaking(true);
     };
@@ -109,7 +105,7 @@ function CharacterView({ slot, pending }: { slot: HTMLElement; pending: Event[] 
       voicePending = (event as CustomEvent<boolean>).detail;
       updateReplyState();
     };
-    const onBackchannel = () => motion.event("ack", 0.45, 50, "backchannel", "conversation", performance.now() / 1000);
+    const onBackchannel = () => motion.enqueueListeningCue();
     const handlers: Record<(typeof characterEvents)[number], (event: Event) => void> = {
       "chat:open": onOpen,
       "chat:close": onClose,
@@ -122,9 +118,10 @@ function CharacterView({ slot, pending }: { slot: HTMLElement; pending: Event[] 
       "voice:backchannel": onBackchannel,
       "voice:nod": onBackchannel,
       "voice:barge-in": () => {
-        const now = performance.now() / 1000;
-        releaseCuratedHolds(now);
-        motion.interrupt(now);
+        interrupted = true;
+        onSpeechEnd();
+        motion.interruptReply();
+        updateReplyState();
       },
     };
     for (const name of characterEvents) window.addEventListener(name, handlers[name]);
@@ -157,26 +154,30 @@ function CharacterView({ slot, pending }: { slot: HTMLElement; pending: Event[] 
   }, [active, speaking]);
 
   if (!active) return null;
-  return createElement("div", { className: "chat-character-renderer" }, createElement(AvatarStage, {
-    model,
+  const stageProps = {
+    model: shinoModel,
     seatedAnimationUrl,
     createRoom: createStudyRoom,
     motion,
     speaking,
     audioLevel,
     mood: avatarMood(mood),
+    idleMotion: true,
     reducedMotion: window.matchMedia("(prefers-reduced-motion: reduce)").matches,
-    phase: "conversation",
-    onDiagnostics: () => {
-      if (loadedOnce.current) return;
+    phase: "conversation" as const,
+    debug: { preparedPreviewGestureIds: Object.keys(__SHINO_PREPARED_EXIT_SECONDS__) },
+    onFrameDiagnostic: ({ renderSafe }: { renderSafe: boolean }) => {
+      if (loadedOnce.current || !renderSafe) return;
       loadedOnce.current = true;
       slot.dataset.characterLoaded = "";
       window.dispatchEvent(new CustomEvent("character:loaded"));
     },
-  }));
+  };
+  return createElement("div", { className: "chat-character-renderer" }, createElement(AvatarStage, stageProps));
 }
 
 export function mountCharacter(slot: HTMLElement, pending: Event[]) {
+  if (!("preparedFramesOnly" in AvatarStage) || AvatarStage.preparedFramesOnly !== true) return;
   const host = slot.querySelector<HTMLElement>("[data-character-mount]");
   if (!host) return;
   const root = createRoot(host);

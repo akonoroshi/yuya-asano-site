@@ -86,7 +86,9 @@ const page = mode === "page";
 <script>
   import { characterEvents } from "../lib/chat/character-events";
 
-  document.querySelectorAll<HTMLElement>("[data-character-slot]").forEach((slot) => {
+  declare const __SHINO_CERTIFIED_PLAYBACK__: boolean;
+
+  if (__SHINO_CERTIFIED_PLAYBACK__) document.querySelectorAll<HTMLElement>("[data-character-slot]").forEach((slot) => {
     const load = async () => {
       const pending: Event[] = [];
       const capture = (event: Event) => pending.push(event);
@@ -146,6 +148,9 @@ const page = mode === "page";
   }
   .chat-stage-character[data-character-loaded] .chat-character-poster {
     display: none;
+  }
+  .chat-stage-character:not([data-character-loaded]) .chat-character-renderer {
+    visibility: hidden;
   }
   .chat-stage-character canvas {
     display: block;

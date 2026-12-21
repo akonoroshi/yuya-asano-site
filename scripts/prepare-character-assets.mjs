@@ -1,31 +1,36 @@
 import { copyFile, mkdir } from "node:fs/promises";
-import { createRequire } from "node:module";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { characterCheckout } from "./character-checkout.mjs";
+import { characterAssets, shinoPreparedExitSeconds, shinoWebsiteManifests, websiteMotionDirectory } from "./character-checkout.mjs";
 
-const require = createRequire(import.meta.url);
-const source = join(characterCheckout ?? dirname(require.resolve("@tonari/characters/package.json")), "assets");
 const destination = fileURLToPath(new URL("../public/characters/", import.meta.url));
 
-const files = [
+const files = ["avatars/shino.png", "avatars/LICENSES.md"];
+if (Object.keys(shinoPreparedExitSeconds()).length > 0) files.push(
   "avatars/shino.vrm",
-  "avatars/shino.gestures.json",
-  "avatars/shino.png",
   "avatars/shino-iris.png",
   "avatars/shino-uniform.png",
   "avatars/shino-ribbon.png",
   "avatars/hair-sheen.png",
-  "avatars/LICENSES.md",
   "animations/study-seated.vrma",
   "animations/100style-NOTICE.txt",
   "animations/Quaternius-LICENSE.txt",
   "animations/THIRD_PARTY_NOTICES.md",
   "motion-references/NOTICE.md",
-];
+);
 
-await Promise.all(files.map(async (file) => {
+const manifests = shinoWebsiteManifests();
+if (!manifests.length && Object.keys(shinoPreparedExitSeconds()).length) files.push("avatars/shino.gestures.json");
+
+const assets = files.map((file) => [join(characterAssets, file), file]);
+if (manifests.length) {
+  assets.push([join(websiteMotionDirectory, "fold.vrm"), "avatars/shino-fold.vrm"]);
+  for (const file of manifests.flatMap(({ file, parts }) => [file, ...parts])) {
+    assets.push([join(websiteMotionDirectory, file), join("shino-website", file)]);
+  }
+}
+await Promise.all(assets.map(async ([source, file]) => {
   const target = join(destination, file);
   await mkdir(dirname(target), { recursive: true });
-  await copyFile(join(source, file), target);
+  await copyFile(source, target);
 }));
