@@ -12,7 +12,28 @@
     "run_worker_first": ["/api/*"]
   },
   // Lets Cloudflare build preview URLs for pull requests and non-main branches.
-  "previews": {},
+  "previews": {
+    "observability": { "enabled": true },
+    "ai": { "binding": "AI" },
+    // The chat Worker queries the public site corpus without changing the index.
+    "vectorize": [{ "binding": "VECTORIZE", "index_name": "site-chat" }],
+    "ratelimits": [
+      { "name": "CHAT_BURST", "namespace_id": "1101", "simple": { "limit": 3, "period": 10 } },
+      { "name": "CHAT_SUSTAINED", "namespace_id": "1102", "simple": { "limit": 12, "period": 60 } },
+      { "name": "TELEMETRY_LIMIT", "namespace_id": "1103", "simple": { "limit": 10, "period": 60 } }
+    ],
+    "durable_objects": { "bindings": [{ "name": "BUDGET", "class_name": "Budget" }] },
+    "vars": {
+      "ALLOWED_ORIGINS": "",
+      "EMBED_MODEL": "@cf/baai/bge-m3",
+      "OFFTOPIC_THRESHOLD": "0.45",
+      "GEMINI_MODEL": "gemini-3.8-flash",
+      "GEMINI_THINKING_LEVEL": "minimal",
+      "FALLBACK_MODEL": "@cf/meta/llama-3.3-70b-instruct-fp8-fast",
+      "DAILY_LLM_LIMIT": "300",
+      "DAILY_FALLBACK_LIMIT": "30"
+    }
+  },
   "observability": { "enabled": true },
 
   "ai": { "binding": "AI" },
