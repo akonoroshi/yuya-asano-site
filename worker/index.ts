@@ -4,16 +4,18 @@
 // POST /api/chat, in order of cost:
 //   1. free checks: origin, size, shape, turn count
 //   2. per-visitor rate limits (Workers Rate Limiting)
-//   3. one embedding + one Vectorize query
+//   3. one embedding + one Vectorize query (top 20 candidates)
 //   4. off-topic gate: nothing on the site is similar -> canned reply, no LLM
 //   5. global daily LLM budget (Durable Object)
-//   6. Gemini, then Workers AI if Gemini fails before its first token (own, smaller budget)
+//   6. rerank the candidates with Voyage (see rerank.ts); on any failure, keep the Vectorize order
+//   7. Gemini, then Workers AI if Gemini fails before its first token (own, smaller budget)
 // Each reply is also cut into signed sentences ("say" events) for Shino's live voice.
 //
 // POST /api/tts: voices one signed sentence through the TTS server (see tts.ts).
 import { canned, pick, systemPrompt, type Passage } from "./prompt.ts";
 import { gemini, workersAi } from "./llm.ts";
 import { SayStream, tts } from "./tts.ts";
+import { rerank } from "./rerank.ts";
 import type { ChatEnv } from "./env.ts";
 import type { ApiErrorCode, ChatMessage, Lang, Link, ServerEvent } from "../src/lib/chat/types.ts";
 
@@ -23,8 +25,9 @@ const MAX_BODY = 16_000; // bytes
 const MAX_QUESTION = 500; // characters, latest message
 const MAX_MESSAGE = 1_500; // characters, earlier messages
 const MAX_MESSAGES = 8;
-const TOP_K = 6;
-const PASSAGES = 4;
+const TOP_K = 20; // candidates for the reranker (Vectorize allows up to 50 with full metadata)
+const PASSAGES = 5; // reranked passages sent to the LLM (tools/rag-eval: gains flatten after 5-6)
+const RELATED_K = 6; // FAQ chips come from the dense top 6, as before the reranker
 
 export default {
   async fetch(req, env, ctx): Promise<Response> {
@@ -118,20 +121,26 @@ async function chat(req: Request, env: ChatEnv, ctx: ExecutionContext, url: URL)
     return json(429, "daily_limit");
   }
 
-  const passages: Passage[] = matches
-    .filter((m) => m.score >= threshold)
+  // Rerank all candidates; the dense-score threshold only gates off-topic questions here,
+  // because it also drops relevant English chunks for Japanese questions (cross-lingual
+  // similarities run lower). Without the reranker, fall back to the earlier behavior.
+  const candidates = matches
+    .map((m) => ({ score: m.score, md: m.metadata as Record<string, string> | undefined }))
+    .filter((c): c is { score: number; md: Record<string, string> } => !!c.md?.text);
+  const reranked = await rerank(env, query, candidates.map((c) => c.md.text));
+  const ordered = reranked.ok ? reranked.order.map((i) => candidates[i]) : candidates.filter((c) => c.score >= threshold);
+  const passages: Passage[] = ordered
     .slice(0, PASSAGES)
-    .map((m) => {
-      const md = m.metadata as Record<string, string>;
-      return { title: md.title, url: md.url, text: md.text };
-    });
+    .map(({ md }) => ({ title: md.title, url: md.url, text: md.text }));
   const seen = new Set<string>();
   const sources: Link[] = passages
     .filter((p) => p.url && !seen.has(p.url) && seen.add(p.url))
     .map((p) => ({ label: p.title, href: p.url }));
   const system = systemPrompt(lang, passages);
   // FAQ answers among the matches become the follow-up chips after this answer (free for the browser).
-  const related = [...new Set(matches.map((m) => (m.metadata as Record<string, string> | undefined)?.faqId).filter((x): x is string => !!x))];
+  const related = [
+    ...new Set(matches.slice(0, RELATED_K).map((m) => (m.metadata as Record<string, string> | undefined)?.faqId).filter((x): x is string => !!x)),
+  ];
 
   const { readable, writable } = new TransformStream<Uint8Array, Uint8Array>();
   const writer = writable.getWriter();
@@ -170,7 +179,8 @@ async function chat(req: Request, env: ChatEnv, ctx: ExecutionContext, url: URL)
         await send({ type: "done" }).catch(() => {});
         await writer.close().catch(() => {});
         // Questions that reached the LLM: review these and move frequent ones into faq.ts.
-        log({ event: "chat_llm", lang, question, topScore, provider, sources: sources.map((s) => s.href), answer, failure });
+        const rr = reranked.ok ? { rerank: "voyage", rerankMs: reranked.ms, rerankTokens: reranked.tokens } : { rerank: reranked.reason, rerankMs: reranked.ms };
+        log({ event: "chat_llm", lang, question, topScore, ...rr, provider, sources: sources.map((s) => s.href), answer, failure });
       }
     })(),
   );

@@ -31,4 +31,7 @@ export interface ChatEnv {
   // code, but set them: without Access, the server token alone opens the TTS server.
   CF_ACCESS_CLIENT_ID?: string;
   CF_ACCESS_CLIENT_SECRET?: string;
+  VOYAGE_API_KEY?: string; // secret; rerank is skipped without it
+  RERANK_MODEL?: string; // default "rerank-2.5"
+  RERANK_TIMEOUT_MS?: string; // default "800"
 }
