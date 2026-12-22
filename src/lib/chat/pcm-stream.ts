@@ -5,6 +5,9 @@ const MAX_FRAME_BYTES = PCM_SAMPLE_RATE * 2;
 const MAX_SAMPLES = PCM_SAMPLE_RATE * 90;
 const MIN_LEAD_SECONDS = 2;
 const MIN_OBSERVATION_MS = 350;
+// Allow one HTTP request to get through the Worker while the gateway finishes
+// the current sentence. The gateway serializes synthesis for each language.
+const SUCCESSOR_LEAD_SAMPLES = 2 * PCM_SAMPLE_RATE;
 
 export class PcmSpeech {
   readonly finished: Promise<boolean>;
@@ -57,6 +60,14 @@ export class PcmSpeech {
     const remaining = planned - buffered;
     const deficit = remaining * Math.max(0, synthesisPace - 1);
     return buffered >= Math.max(MIN_LEAD_SECONDS, gap + 0.75, deficit + 0.75);
+  }
+
+  async waitForSuccessor(): Promise<void> {
+    while (this.state === "reading") {
+      if (this.expectedSamples !== null && this.samples > 0 &&
+        this.expectedSamples - this.samples <= SUCCESSOR_LEAD_SAMPLES) return;
+      await this.changed();
+    }
   }
 
   async take(): Promise<Float32Array[] | null> {

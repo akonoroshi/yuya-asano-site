@@ -77,3 +77,31 @@ test("a slower stream with a known duration waits for a lead that covers the rem
   output.close();
   assert.equal(await pcm.finished, true);
 });
+
+test("only an eligible successor can be requested before the current stream finishes", async () => {
+  for (const withSampleCount of [true, false]) {
+    let output!: ReadableStreamDefaultController<Uint8Array>;
+    const pcm = new PcmSpeech(new ReadableStream({ start: (controller) => { output = controller; } }));
+    if (withSampleCount) {
+      const metadata = new Uint8Array(4);
+      new DataView(metadata.buffer).setUint32(0, 0x8000_0000 + 96_000, true);
+      output.enqueue(metadata);
+    }
+    let canRequest = false;
+    const allowed = pcm.waitForSuccessor().then(() => { canRequest = true; });
+    const chunk = frame(new Array<number>(24_000).fill(123));
+    output.enqueue(chunk);
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    assert.equal(canRequest, false);
+    output.enqueue(chunk);
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    assert.equal(canRequest, withSampleCount);
+    assert.equal(pcm.complete, false);
+    output.enqueue(chunk);
+    output.enqueue(chunk);
+    output.enqueue(frame([]));
+    output.close();
+    await allowed;
+    assert.equal(await pcm.finished, true);
+  }
+});

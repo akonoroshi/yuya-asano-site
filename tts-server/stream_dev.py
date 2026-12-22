@@ -30,8 +30,10 @@ MODEL_FILES = {
 }
 FIRST_FRAMES = 36
 CHUNK_FRAMES = 64
+STEADY_CHUNK_FRAMES = 96
 CONTEXT_FRAMES = 8
 SAMPLES_PER_FRAME = 300
+STEADY_AFTER_SAMPLES = 3 * SAMPLE_RATE
 HARMONIC_SAMPLES_PER_FRAME = 60
 MAX_PHONEMES = 510
 
@@ -90,6 +92,9 @@ class StreamingKokoro:
         chunks = self.samples(text)
         try:
             while (samples := await run_in_threadpool(next, chunks, None)) is not None:
+                if isinstance(samples, int):
+                    yield samples
+                    continue
                 pcm = np.floor(samples * 32768)
                 yield np.clip(pcm, -32768, 32767).astype("<i2").tobytes()
         finally:
@@ -112,9 +117,17 @@ class StreamingKokoro:
             "token_semitones": np.zeros(len(ids) + 2, dtype=np.float32),
         })
         frame_count = x.shape[2]
+        sample_count = frame_count * SAMPLES_PER_FRAME
+        if not 0 < sample_count <= SAMPLE_RATE * 90:
+            raise ValueError("Invalid Kokoro audio duration")
+        yield sample_count
         start = 0
         while start < frame_count:
-            end = min(start + (FIRST_FRAMES if start == 0 else CHUNK_FRAMES), frame_count)
+            chunk_frames = (
+                FIRST_FRAMES if start == 0 else
+                STEADY_CHUNK_FRAMES if start * SAMPLES_PER_FRAME >= STEADY_AFTER_SAMPLES else CHUNK_FRAMES
+            )
+            end = min(start + chunk_frames, frame_count)
             left = max(start - CONTEXT_FRAMES, 0)
             right = min(end + CONTEXT_FRAMES, frame_count)
             audio, = self.generator.run(None, {
@@ -280,7 +293,7 @@ def pcm_stream(lang, text, engine, *, include_sample_count=False):
                             byte_count += len(payload)
                             yield struct.pack("<I", len(payload)) + payload
                     if expected_samples is not None and byte_count != expected_samples * 2:
-                        raise ValueError("VOICEVOX sample count changed")
+                        raise ValueError("Audio sample count changed")
                 finally:
                     with CancelScope(shield=True):
                         await chunks.aclose()

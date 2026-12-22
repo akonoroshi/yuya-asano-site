@@ -225,11 +225,11 @@ export class VoicePlayer {
       if (clip || this.liveOff || gen !== this.gen) return clip;
       return this.live(unit, exp, sig, signal, audioStream);
     };
-    // The server synthesizes one clip per language at a time. Prioritize the
-    // opening clip and start preparing the next as soon as that one arrives.
+    // Keep one successor in flight near the end of the current stream. The
+    // gateway lock keeps the synthesizer focused on the current sentence.
     const buffer = sentenceSpeech ? this.pendingSynthesis.then(load) : load();
     if (sentenceSpeech) this.pendingSynthesis = buffer.then(async (audio) => {
-      if (audio instanceof PcmSpeech) await audio.finished;
+      if (audio instanceof PcmSpeech) await audio.waitForSuccessor();
     }, () => {});
     this.push(unit, buffer);
   }
