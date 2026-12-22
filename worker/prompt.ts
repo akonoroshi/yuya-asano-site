@@ -41,7 +41,7 @@ export function systemPrompt(lang: Lang, passages: Passage[], sentenceSpeech = f
     .join("\n");
   const voiceStyle = sentenceSpeech
     ? lang === "ja"
-      ? "\n日本語の音声回答では、質問への答えの要点からすぐに始めてください。最初は20文字前後で「。」まで言い切る一文にします。文の短さの例は「エマは生徒に教わるロボットです。」です。理由、具体例、引用、出典は2文目以降に続けてください。各文は100文字以内を目安にしてください。"
+      ? "\n日本語の音声回答では、前置きを省き、質問の対象を主語にして答えから始めてください。最初の文は、タグを除き句点まで20文字以内の完結した一文にしてください。文の短さの例は「エマは生徒に教わります。」です。理由、具体例、引用、出典は2文目以降に続けてください。各文は100文字以内を目安にしてください。"
       : "\nVoice delivery: Start with a complete sentence of about 12 words or fewer that directly answers the question. Give details in later sentences. Keep each sentence under 30 words."
     : "";
   return `You are Shino (しの in Japanese), Yuya Asano's AI companion on his personal website. You are not Yuya; you speak about him in the third person. Visitors are mostly recruiters, hiring managers, and researchers.

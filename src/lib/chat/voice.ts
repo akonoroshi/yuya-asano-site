@@ -34,6 +34,8 @@ const GAP_MS = 120; // between recorded or complete MP3 units
 const STREAM_BOUNDARY_SECONDS = 0.07;
 const SCHEDULING_LEAD_SECONDS = 0.04;
 const STREAM_LOOKAHEAD_MS = 1350;
+const JA_LOOKAHEAD_MS = 850;
+const JA_LOOKAHEAD_MIN_SENTENCE_SECONDS = 4;
 const MAX_LIVE_FAILURES = 2; // then stop asking the server for the rest of the page view
 const CLIP_CACHE = 64;
 const BACKCHANNEL_VOLUME = 0.6; // softer than her replies: she's listening, not taking the turn
@@ -318,7 +320,13 @@ export class VoicePlayer {
         const next = this.queue[0];
         // Build a little extra lead once, while synthesis continues in order.
         // Single-sentence replies and an already-ready successor start immediately.
-        if (next) await Promise.race([next.buffer, sleep(STREAM_LOOKAHEAD_MS)]);
+        if (next) {
+          // A longer Japanese opener leaves more time for the queued sentence
+          // to become ready. Each sentence still has to pass its PCM lead check.
+          const lookahead = this.lang === "ja" && (buffer.plannedDuration ?? 0) >= JA_LOOKAHEAD_MIN_SENTENCE_SECONDS
+            ? JA_LOOKAHEAD_MS : STREAM_LOOKAHEAD_MS;
+          await Promise.race([next.buffer, sleep(lookahead)]);
+        }
       }
       if (lastEndedAt !== null && (!streaming || lastStreamEnd === null)) {
         const gap = GAP_MS - (performance.now() - lastEndedAt);
