@@ -26,6 +26,50 @@ const scenarios = {
   ja: { command: "話題を変えて。", question: "浅野さんの研究内容は何ですか？" },
 } as const;
 
+test("each voiced typed LLM turn gets a waiting line with no immediate repeats", async (t) => {
+  const ctx: ChatContext = {
+    lang: "en", version: "test", start: [], pages: {},
+    entries: [], answers: {}, phrases: [], termReadings: {},
+  };
+  const filler = "Let me see…";
+  const secondFiller = "Hmm, let me think.";
+  const fillerEvents: string[] = [];
+  const replies: string[] = [];
+  const onFiller = (event: Event) => {
+    fillerEvents.push((event as CustomEvent<{ text: string }>).detail.text);
+  };
+  window.addEventListener("chat:filler", onFiller);
+  t.after(() => window.removeEventListener("chat:filler", onFiller));
+  storage.clear();
+  t.mock.method(Math, "random", () => 0.99);
+  t.mock.method(globalThis, "fetch", async (input: RequestInfo | URL) => {
+    if (input === "/chat/context.en.json") return Response.json(ctx);
+    assert.equal(input, "/api/chat");
+    return new Response('data: {"type":"delta","text":"An LLM answer."}\n\n');
+  });
+  const controller = new ChatController("en", {
+    showQuestion() {},
+    startReply() {
+      return { append(text) { replies.push(text); }, finish() {}, fail: assert.fail };
+    },
+    setChips() {},
+    setBusy() {},
+  }, { ...chatStrings.en, fillers: [secondFiller, filler] });
+
+  await controller.load();
+  await controller.ask("An unfamiliar question", { source: "typed" });
+  assert.deepEqual(fillerEvents, []);
+
+  controller.setVoiceCaptions(true);
+  const voicedTurn = controller.ask("Another unfamiliar question", { source: "typed" });
+  assert.deepEqual(fillerEvents, [filler]);
+  assert.equal(replies.length, 1, "the waiting line is emitted before the new reply");
+  await voicedTurn;
+  await controller.ask("One more unfamiliar question", { source: "typed" });
+  assert.deepEqual(fillerEvents, [filler, secondFiller]);
+  assert.deepEqual(replies, ["An LLM answer.", "An LLM answer.", "An LLM answer."]);
+});
+
 for (const lang of ["en", "ja"] as const) {
   test(`${lang}: a spoken topic change picks the same reply and starting chips as the chip`, async (t) => {
     const { command, question } = scenarios[lang];

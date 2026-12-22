@@ -51,7 +51,7 @@ export interface ChatStrings {
   yes: string;
   askAsSaid: string;
   errors: Record<ApiErrorCode | "interrupted", string>;
-  /** Said while waiting for the LLM in conversation mode ("Let me see…"). Optional. */
+  /** Waiting lines for voiced LLM replies and hands-free conversation. Optional. */
   fillers?: string[];
 }
 
@@ -96,8 +96,6 @@ const HISTORY_SENT = 8; // messages sent to the Worker (it enforces its own cap 
 const PHONEME_TIMEOUT_MS = 2500;
 // Topics after which the visitor keeps the chips they had (see answerFaq).
 const KEEP_CHIPS = new Set(["thanks", "ack"]);
-// A filler on every LLM answer gets old fast: skip it some of the time.
-const FILLER_CHANCE = 0.75;
 
 const emit = (name: string, detail?: unknown) => window.dispatchEvent(new CustomEvent(name, { detail }));
 
@@ -566,7 +564,7 @@ export class ChatController {
     // the caption (and a cue for the voice player), never part of the reply or the history;
     // the system prompt tells the LLM not to open with one of its own.
     const fillers = this.strings.fillers ?? [];
-    if (handsFree && fillers.length && Math.random() < FILLER_CHANCE) {
+    if ((this.voiceCaptions || handsFree) && fillers.length) {
       const line = this.vary("filler", fillers);
       inflight.filler = true;
       a.hint?.(line);
