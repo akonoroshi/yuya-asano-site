@@ -25,6 +25,7 @@ export interface ChatEnv {
 
   // Shino's live voice (see README-voice.md). With TTS_URL empty, replies aren't voiced live.
   TTS_STREAMING?: string; // "true" enables PCM streaming for live English replies
+  TTS_STREAMING_JA?: string; // "true" enables PCM streaming for live Japanese replies
   TTS_SENTENCE_SPEECH?: string; // "true" keeps generated sentences intact
   TTS_UPSTREAM_TIMEOUT_MS?: string; // default 20000
   TTS_URL: string; // the TTS server behind Cloudflare Tunnel, e.g. https://tts.yuyaasano.dev

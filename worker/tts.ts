@@ -28,6 +28,9 @@ const CACHE_TTL_S = 7 * 24 * 3600;
 
 export const ttsEnabled = (env: ChatEnv) => !!(env.TTS_URL && env.TTS_SERVER_TOKEN && env.TTS_SIGNING_KEY);
 
+export const ttsStreamingEnabled = (env: ChatEnv, lang: Lang) =>
+  (lang === "ja" ? env.TTS_STREAMING_JA : env.TTS_STREAMING) === "true";
+
 let keyCache: { secret: string; key: Promise<CryptoKey> } | null = null;
 function hmacKey(secret: string): Promise<CryptoKey> {
   if (keyCache?.secret !== secret) {
@@ -125,7 +128,7 @@ export async function tts(req: Request, env: ChatEnv, ctx: ExecutionContext, url
   const ip = req.headers.get("CF-Connecting-IP") ?? "unknown";
   if (!(await env.TTS_LIMIT.limit({ key: ip })).success) return json(429, "rate_limited");
 
-  const stream = body.stream === true && lang === "en" && env.TTS_STREAMING === "true";
+  const stream = body.stream === true && ttsStreamingEnabled(env, lang);
   // Same fingerprint and text: same audio. The edge cache saves the VM for repeated replies
   // (the off-topic redirects, for example, if their clips are missing).
   const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(text)));

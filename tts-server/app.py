@@ -151,9 +151,9 @@ def fetch_kokoro(names: list[str]) -> list[Path]:
 
 
 class Voicevox(Engine):
-    def __init__(self, cfg: dict, lexicon: dict):
+    def __init__(self, cfg: dict, lexicon: dict, url: str = VOICEVOX_URL):
         super().__init__()
-        self.http = httpx.Client(base_url=VOICEVOX_URL, timeout=60)
+        self.http = httpx.Client(base_url=url, timeout=60)
         for _ in range(120):  # the engine takes a while to start
             try:
                 engine_version = self.http.get("/version").json()
@@ -161,7 +161,7 @@ class Voicevox(Engine):
             except httpx.HTTPError:
                 time.sleep(1)
         else:
-            raise RuntimeError(f"VOICEVOX engine not reachable at {VOICEVOX_URL}")
+            raise RuntimeError(f"VOICEVOX engine not reachable at {url}")
         speaker = next((s for s in self.http.get("/speakers").json() if s["name"] == cfg["speaker"]), None)
         if not speaker:
             raise RuntimeError(f"VOICEVOX has no speaker named {cfg['speaker']}")
@@ -187,13 +187,16 @@ class Voicevox(Engine):
             return text
         return self.pattern.sub(lambda m: self.readings[m.group(0)], text)
 
-    def wav(self, text: str) -> bytes:
-        q = self.http.post("/audio_query", params={"text": self.apply_readings(text), "speaker": self.style_id})
-        q.raise_for_status()
-        query = q.json()
+    def configure_query(self, query: dict) -> dict:
         query.update(self.params)
         query["outputSamplingRate"] = SAMPLE_RATE
         query["outputStereo"] = False
+        return query
+
+    def wav(self, text: str) -> bytes:
+        q = self.http.post("/audio_query", params={"text": self.apply_readings(text), "speaker": self.style_id})
+        q.raise_for_status()
+        query = self.configure_query(q.json())
         r = self.http.post("/synthesis", params={"speaker": self.style_id}, json=query)
         r.raise_for_status()
         return r.content

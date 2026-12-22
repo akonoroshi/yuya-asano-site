@@ -36,7 +36,8 @@
       "TTS_URL": "https://tts.yuyaasano.dev",
       "TTS_UPSTREAM_TIMEOUT_MS": "60000",
       "TTS_SENTENCE_SPEECH": "true",
-      "TTS_STREAMING": "true"
+      "TTS_STREAMING": "true",
+      "TTS_STREAMING_JA": "true"
     }
   },
   "observability": { "enabled": true },

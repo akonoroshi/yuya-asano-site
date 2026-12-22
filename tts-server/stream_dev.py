@@ -5,17 +5,19 @@ import os
 import re
 import struct
 import time
-from contextlib import asynccontextmanager
+from contextlib import aclosing, asynccontextmanager
 from pathlib import Path
 
+import httpx
 import numpy as np
+from anyio import CancelScope
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import StreamingResponse
 
 from app import (
     CONFIG_DIR, MAX_TEXT, MAX_WAITING, SAMPLE_RATE, TOKEN,
-    authorize, fingerprint, log, sha256_file, version,
+    Voicevox, authorize, fingerprint, log, sha256_file, version,
 )
 
 MODEL_REPO = "marcosremar2/kokoro-82m-streaming-onnx"
@@ -84,6 +86,15 @@ class StreamingKokoro:
             str(model_dir / "generator_streaming.onnx"), options, providers=["CPUExecutionProvider"],
         )
 
+    async def pcm_chunks(self, text):
+        chunks = self.samples(text)
+        try:
+            while (samples := await run_in_threadpool(next, chunks, None)) is not None:
+                pcm = np.floor(samples * 32768)
+                yield np.clip(pcm, -32768, 32767).astype("<i2").tobytes()
+        finally:
+            chunks.close()
+
     def samples(self, text):
         _, tokens = self.g2p(text)
         phonemes = "".join((t.phonemes or "") + (" " if t.whitespace else "") for t in tokens).strip()
@@ -118,6 +129,70 @@ class StreamingKokoro:
             start = end
 
 
+WAV_HEADER = struct.Struct("<4sI8sIHHIIHH4sI")
+PCM_FRAME_BYTES = SAMPLE_RATE // 10 * 2
+
+
+async def decode_voicevox_wav(chunks):
+    """Decode the canonical PCM WAV emitted by VOICEVOX 0.26.2."""
+    pending = bytearray()
+    remaining = None
+    async for chunk in chunks:
+        pending.extend(chunk)
+        if remaining is None:
+            if len(pending) < WAV_HEADER.size:
+                continue
+            riff, riff_size, wave_fmt, fmt_size, encoding, channels, rate, byte_rate, alignment, bits, data, size = (
+                WAV_HEADER.unpack_from(pending)
+            )
+            if (
+                (riff, wave_fmt, fmt_size, encoding, channels, rate, byte_rate, alignment, bits, data)
+                != (b"RIFF", b"WAVEfmt ", 16, 1, 1, SAMPLE_RATE, SAMPLE_RATE * 2, 2, 16, b"data")
+                or size <= 0 or size % 2 or riff_size != size + WAV_HEADER.size - 8
+            ):
+                raise ValueError("Invalid VOICEVOX WAV header")
+            del pending[:WAV_HEADER.size]
+            remaining = size
+        if len(pending) > remaining:
+            raise ValueError("VOICEVOX WAV exceeded its declared size")
+        # An HTTP chunk can end halfway through a PCM sample.
+        aligned = len(pending) & ~1
+        if aligned:
+            yield bytes(pending[:aligned])
+            remaining -= aligned
+            del pending[:aligned]
+    if remaining != 0:
+        raise ValueError("Incomplete VOICEVOX WAV")
+
+
+class StreamingVoicevox:
+    def __init__(self, base_fingerprint, voice):
+        self.lock = asyncio.Lock()
+        self.waiting = 0
+        self.voice = voice
+        self.fingerprint = base_fingerprint
+        self.variant_fingerprint = fingerprint({
+            "base": base_fingerprint,
+            "upstream": voice.fingerprint,
+            "route": "streaming_synthesis",
+            "app": sha256_file(Path(__file__)),
+        })
+
+    async def pcm_chunks(self, text):
+        params = {"speaker": self.voice.style_id}
+        async with httpx.AsyncClient(base_url=self.voice.http.base_url, timeout=60) as http:
+            response = await http.post("/audio_query", params={**params, "text": self.voice.apply_readings(text)})
+            response.raise_for_status()
+            query = self.voice.configure_query(response.json())
+            # Send the whole query once so the accent and intonation context
+            # survives VOICEVOX's internal audio segment boundaries.
+            async with http.stream("POST", "/streaming_synthesis", params=params, json=query) as response:
+                response.raise_for_status()
+                async with aclosing(decode_voicevox_wav(response.aiter_bytes())) as pcm:
+                    async for payload in pcm:
+                        yield payload
+
+
 engines = {}
 
 
@@ -131,8 +206,23 @@ async def lifespan(_app):
     engine = await run_in_threadpool(StreamingKokoro, base, voices["en"], lexicon.get("en", {}))
     engines["en"] = engine
     log(event="ready", lang="en", fingerprint=base, stream_fingerprint=engine.variant_fingerprint)
-    yield
-    engines.clear()
+    url = os.environ.get("STREAM_VOICEVOX_URL")
+    if url:
+        ja_base = os.environ.get("TTS_BASE_JA_FINGERPRINT", "")
+        if not re.fullmatch(r"[a-f0-9]{16}", ja_base):
+            raise RuntimeError("TTS_BASE_JA_FINGERPRINT is required with STREAM_VOICEVOX_URL")
+        try:
+            voice = await run_in_threadpool(Voicevox, voices["ja"], lexicon.get("ja", {}), url)
+            voice.http.close()
+            ja = StreamingVoicevox(ja_base, voice)
+            engines["ja"] = ja
+            log(event="ready", lang="ja", fingerprint=ja_base, stream_fingerprint=ja.variant_fingerprint)
+        except Exception as e:
+            log(event="engine_failed", lang="ja", stream=True, error=str(e)[:300])
+    try:
+        yield
+    finally:
+        engines.clear()
 
 
 app = FastAPI(lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None)
@@ -140,8 +230,8 @@ app = FastAPI(lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None
 
 @app.get("/healthz")
 async def health():
-    engine = engines["en"]
-    return {"en": {"fingerprint": engine.fingerprint, "stream_fingerprint": engine.variant_fingerprint}}
+    return {lang: {"fingerprint": engine.fingerprint, "stream_fingerprint": engine.variant_fingerprint}
+            for lang, engine in engines.items()}
 
 
 class SpeechStreamResponse(StreamingResponse):
@@ -155,12 +245,13 @@ class SpeechStreamResponse(StreamingResponse):
         finally:
             # A disconnect may interrupt send while frames() holds the synthesis lock.
             try:
-                await self.body_iterator.aclose()
+                with CancelScope(shield=True):
+                    await self.body_iterator.aclose()
             finally:
                 self.engine.waiting -= 1
 
 
-def pcm_stream(text, engine):
+def pcm_stream(lang, text, engine):
     engine.waiting += 1
 
     async def frames():
@@ -168,20 +259,21 @@ def pcm_stream(text, engine):
         byte_count = 0
         try:
             async with engine.lock:
-                chunks = engine.samples(text.strip())
-                while (samples := await run_in_threadpool(next, chunks, None)) is not None:
-                    # Bound transport frames without inserting padding or pauses.
-                    frame_samples = SAMPLE_RATE // 10
-                    for offset in range(0, samples.size, frame_samples):
-                        pcm = np.floor(samples[offset:offset + frame_samples] * 32768)
-                        payload = np.clip(pcm, -32768, 32767).astype("<i2").tobytes()
-                        byte_count += len(payload)
-                        yield struct.pack("<I", len(payload)) + payload
+                chunks = engine.pcm_chunks(text.strip())
+                try:
+                    async for pcm in chunks:
+                        for offset in range(0, len(pcm), PCM_FRAME_BYTES):
+                            payload = pcm[offset:offset + PCM_FRAME_BYTES]
+                            byte_count += len(payload)
+                            yield struct.pack("<I", len(payload)) + payload
+                finally:
+                    with CancelScope(shield=True):
+                        await chunks.aclose()
         except Exception as e:
-            log(event="synthesis_failed", lang="en", stream=True, error=str(e)[:300])
+            log(event="synthesis_failed", lang=lang, stream=True, error=str(e)[:300])
         else:
             if byte_count:
-                log(event="speech", lang="en", stream=True, chars=len(text),
+                log(event="speech", lang=lang, stream=True, chars=len(text),
                     ms=round((time.monotonic() - started) * 1000), bytes=byte_count)
                 yield struct.pack("<I", 0)
 
@@ -209,14 +301,14 @@ async def speech_stream(req: Request):
         raise HTTPException(400, "bad request")
     if len(text) > MAX_TEXT:
         raise HTTPException(413, "too long")
-    if lang != "en":
+    if lang == "ja" and not os.environ.get("STREAM_VOICEVOX_URL"):
         raise HTTPException(422, "PCM streaming is only available in English")
-    engine = engines.get("en")
+    engine = engines.get(lang)
     if not engine:
-        raise HTTPException(503, "en voice unavailable")
+        raise HTTPException(503, f"{lang} voice unavailable")
     expect = req.headers.get("x-expect-fingerprint")
     if expect and expect != engine.fingerprint:
         raise HTTPException(409, "voice changed")
     if engine.waiting >= MAX_WAITING:
         raise HTTPException(503, "busy")
-    return pcm_stream(text, engine)
+    return pcm_stream(lang, text, engine)
