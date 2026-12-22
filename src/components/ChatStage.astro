@@ -93,10 +93,15 @@ const page = mode === "page";
 
 <script>
   import { characterEvents } from "../lib/chat/character-events";
+  import { useCharacterPortrait } from "../lib/chat/character-platform";
 
   declare const __SHINO_CERTIFIED_PLAYBACK__: boolean;
 
   if (__SHINO_CERTIFIED_PLAYBACK__) document.querySelectorAll<HTMLElement>("[data-character-slot]").forEach((slot) => {
+    if (useCharacterPortrait(navigator)) {
+      slot.dataset.characterState = "portrait";
+      return;
+    }
     const load = async () => {
       slot.dataset.characterState = "loading";
       const pending: Event[] = [];
