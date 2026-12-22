@@ -3,7 +3,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { defineConfig } from "astro/config";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { characterCheckout, characterStage, requirePreparedFrames, shinoPreparedExitSeconds, shinoWebsiteMotion } from "./scripts/character-checkout.mjs";
+import { characterCheckout, characterStage, enableShinoHighResolution, requirePreparedFrames, shinoPreparedExitSeconds, shinoWebsiteMotion } from "./scripts/character-checkout.mjs";
 
 const shinoExitSeconds = shinoPreparedExitSeconds();
 const shinoAnimation = Object.keys(shinoExitSeconds).length > 0;
@@ -41,7 +41,7 @@ export default defineConfig({
           if (id !== characterStage) return;
           const prepared = requirePreparedFrames(source);
           if (!prepared) throw new Error("The shared avatar stage does not support certified Shino playback");
-          return prepared;
+          return enableShinoHighResolution(prepared);
         },
       }],
     }),

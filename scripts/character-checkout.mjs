@@ -19,6 +19,43 @@ export const characterAssets = join(characterPackage, "assets");
 export const characterStage = join(characterPackage, characterCheckout ? "src/components/AvatarStage.tsx" : "dist/components/AvatarStage.js");
 
 const preparedFrame = /const directCursor = playback\.sample\(sampleTime, cue, armsAtRest, onPreparedSeat, playbackTracks\);\s+const directPose = directCursor !== undefined;/;
+const drawingBufferSize = /renderer\.setSize\((width, height|Math\.round\(width \* scale\), Math\.round\(height \* scale\)), false\);/;
+
+/** Keep the first visible frame at the shared renderer's startup resolution. */
+export function enableShinoHighResolution(source) {
+  const startupRatio = /renderer\.setPixelRatio\((?:2|lowMemory \? 1 : 2)\);/;
+  const renderedFrame = "const renderFinished = measureFrame ? performance.now() : 0;";
+  if (!startupRatio.test(source) || !drawingBufferSize.test(source) || !source.includes(renderedFrame)) {
+    throw new Error("The shared avatar stage does not support Shino's drawing buffer sizing");
+  }
+
+  return source
+    .replace(startupRatio, `$&
+        const startupPixelRatio = renderer.getPixelRatio();
+        let shinoFirstFrameRendered = false;
+        let shinoHighResolutionRejected = false;`)
+    .replace(drawingBufferSize, `let highResolutionApplied = false;
+        const deviceMemory = Reflect.get(navigator, 'deviceMemory');
+        if (shinoFirstFrameRendered && !shinoHighResolutionRejected && window.devicePixelRatio >= 3
+          && !(typeof deviceMemory === 'number' && deviceMemory < 4) && width * height * 9 <= 3_000_000) {
+          const gl = renderer.getContext();
+          if (!gl.isContextLost()) {
+            const [maxWidth, maxHeight] = gl.getParameter(gl.MAX_VIEWPORT_DIMS);
+            const maxBufferSide = gl.getParameter(gl.MAX_RENDERBUFFER_SIZE);
+            if (width * 3 <= Math.min(maxWidth, maxBufferSide) && height * 3 <= Math.min(maxHeight, maxBufferSide)) {
+              renderer.setDrawingBufferSize(width, height, 3);
+              highResolutionApplied = gl.drawingBufferWidth === width * 3 && gl.drawingBufferHeight === height * 3;
+              shinoHighResolutionRejected = !highResolutionApplied;
+            }
+          }
+        }
+        if (!highResolutionApplied) renderer.setDrawingBufferSize($1, startupPixelRatio);`)
+    .replace(renderedFrame, `$&
+        if (!shinoFirstFrameRendered && activeVrm?.scene.visible) {
+          shinoFirstFrameRendered = true;
+          if (window.devicePixelRatio >= 3) requestAnimationFrame(() => { if (!disposed) sizeRenderer(); });
+        }`);
+}
 
 /** Keep the shared certificate loader and renderer, with desk rest as the only pose fallback. */
 export function requirePreparedFrames(source) {
