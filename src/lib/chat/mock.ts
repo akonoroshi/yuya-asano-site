@@ -84,7 +84,7 @@ export async function* mockChat(body: { lang: Lang; messages: ChatMessage[] }, m
   const question = body.messages[body.messages.length - 1]?.content ?? "";
   const ids = mode === "offtopic" ? [] : related(question, ctx);
   if (!ids.length) {
-    yield { type: "meta", mode: "canned", reason: "offtopic" };
+    yield { type: "meta", mode: "canned", reason: "offtopic", voice: false };
     yield { type: "delta", text: offtopic[body.lang] };
     yield { type: "done" };
     return;
@@ -98,7 +98,7 @@ export async function* mockChat(body: { lang: Lang; messages: ChatMessage[] }, m
     .flatMap((id) => ctx.answers[id].links)
     .filter((l) => /^\/(ja\/)?projects\//.test(l.href) && !seen.has(l.href) && !!seen.add(l.href))
     .slice(0, 2);
-  yield { type: "meta", mode: "llm", sources, related: ids.slice(0, 3) };
+  yield { type: "meta", mode: "llm", voice: false, sources, related: ids.slice(0, 3) };
   // Keep the curated answer's tags, so the mock exercises the same events as a real reply.
   const text = top.text.replace(/^((?:\[(?:act|emo):[^\]]+\])*)/, (tags) => `${tags}${prefix[body.lang]}`);
   const chars = Array.from(text);

@@ -112,7 +112,7 @@ async function chat(req: Request, env: ChatEnv, ctx: ExecutionContext, url: URL)
     // Pre-recorded, so the browser normally plays the clip; the signed units are a fallback.
     const say = new SayStream(env, lang);
     const units = [...(await say.push(reply)), ...(await say.flush())];
-    return sse([{ type: "meta", mode: "canned", reason: "offtopic" }, { type: "delta", text: reply }, ...units, { type: "done" }]);
+    return sse([{ type: "meta", mode: "canned", reason: "offtopic", voice: units.length > 0 }, { type: "delta", text: reply }, ...units, { type: "done" }]);
   }
 
   const budget = env.BUDGET.get(env.BUDGET.idFromName("global"));
@@ -162,7 +162,7 @@ async function chat(req: Request, env: ChatEnv, ctx: ExecutionContext, url: URL)
         for (const ev of await say.push(t)) await send(ev);
       };
       try {
-        await send({ type: "meta", mode: "llm", sources, related, ...(sentenceSpeech && { sentenceSpeech }), ...(audioStream && { audioStream }) });
+        await send({ type: "meta", mode: "llm", sources, related, voice: ttsEnabled(env), ...(sentenceSpeech && { sentenceSpeech }), ...(audioStream && { audioStream }) });
         try {
           for await (const t of gemini(env, system, messages)) await write(t);
         } catch (e) {

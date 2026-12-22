@@ -100,6 +100,61 @@ test("LLM: text waits for its audio, a filler doesn't count, and the reply ends 
   assert.ok(p.done());
 });
 
+test("signed replies wait through slow generation and synthesis, even when a filler matches", async () => {
+  const p = setup();
+  p.pacer.expectSignedStream();
+  p.set(`${A} He`, false);
+  p.pacer.unitStarted(A, 1000, "aside");
+  await p.advance(6000);
+  assert.equal(p.caption(), "");
+  p.pacer.unitQueued();
+  p.set(`${A} ${B}`, false);
+  p.pacer.unitQueued();
+  p.set(`${A} ${B}`, true);
+  await p.advance(6000);
+  assert.equal(p.caption(), "");
+  assert.equal(p.done(), false);
+  p.pacer.unitStarted(A, 1000, "live");
+  await p.advance(500);
+  assert.ok(p.caption().length > 0 && p.caption().length < A.length);
+  await p.advance(4500);
+  assert.equal(p.caption(), A);
+  p.pacer.unitSkipped(B, "live");
+  await p.advance(1000);
+  assert.equal(p.caption(), `${A} ${B}`);
+  assert.ok(p.done());
+});
+
+test("a signed stream with no speech units reveals the remaining text as soon as it ends", () => {
+  const p = setup();
+  p.pacer.expectSignedStream();
+  p.set(A, true);
+  assert.equal(p.caption(), A);
+});
+
+test("a streaming caption waits during gaps in scheduled audio", async () => {
+  const p = setup("ja");
+  const text = "日本語で説明します。";
+  p.set(` \n${text}`, true);
+  let playedMs = 0;
+  p.pacer.unitStarted(text, 2000, "live", () => playedMs);
+  await p.advance(200);
+  assert.equal(p.caption(), "");
+  playedMs = 200;
+  await p.advance(40);
+  assert.equal(p.caption().trim(), "日");
+  playedMs = 1000;
+  await p.advance(40);
+  const partial = p.caption();
+  assert.ok(partial.trim().length > 1 && partial.trim().length < text.length);
+  await p.advance(3000);
+  assert.equal(p.caption(), partial);
+  playedMs = 2000;
+  await p.advance(40);
+  assert.equal(p.caption().trim(), text);
+  assert.ok(p.done());
+});
+
 test("the voice stops (barge-in, Voice off): the rest shows at once, and later text too", async () => {
   const p = setup();
   p.set(`${A} He`, false);

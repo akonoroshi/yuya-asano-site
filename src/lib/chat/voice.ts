@@ -38,6 +38,9 @@ const JA_LOOKAHEAD_MS = 850;
 const JA_LOOKAHEAD_MIN_SENTENCE_SECONDS = 4;
 const MAX_LIVE_FAILURES = 2; // then stop asking the server for the rest of the page view
 const CLIP_CACHE = 64;
+const CLIP_TIMEOUT_MS = 5000;
+const LIVE_TIMEOUT_MS = 25_000;
+const STREAM_TIMEOUT_MS = 65_000;
 const BACKCHANNEL_VOLUME = 0.6; // softer than her replies: she's listening, not taking the turn
 
 interface VoiceManifest {
@@ -50,6 +53,7 @@ type LiveAudio = AudioBuffer | PcmSpeech;
 interface Segment {
   text: string;
   buffer: Promise<LiveAudio | null>;
+  kind?: "live" | "aside";
 }
 
 const emit = (name: string, detail?: unknown) => window.dispatchEvent(new CustomEvent(name, { detail }));
@@ -97,13 +101,13 @@ export class VoicePlayer {
       this.begin();
       if (typeof d.text === "string") this.addText(d.text);
     });
-    on("chat:filler", (d) => this.on && this.open && typeof d.text === "string" && this.addText(d.text));
+    on("chat:filler", (d) => this.on && this.open && typeof d.text === "string" && this.addText(d.text, "aside"));
     on("chat:say", (d) => {
       if (this.on && this.open && typeof d.text === "string" && typeof d.exp === "number" && typeof d.sig === "string") {
         this.addLive(d.text, d.exp, d.sig, d.sentenceSpeech === true, d.audioStream === true);
       }
     });
-    on("chat:reply-error", (d) => this.on && this.open && typeof d.text === "string" && this.addText(d.text));
+    on("chat:reply-error", (d) => this.on && this.open && typeof d.text === "string" && this.addText(d.text, "aside"));
     on("chat:reply-end", () => this.close());
     on("chat:filler-cancel", () => this.stop());
     on("voice:barge-in", () => this.stop());
@@ -173,7 +177,7 @@ export class VoicePlayer {
   }
 
   private loadManifest(): Promise<VoiceManifest | null> {
-    this.manifest ??= fetch("/voice/manifest.json")
+    this.manifest ??= fetch("/voice/manifest.json", { signal: AbortSignal.timeout(CLIP_TIMEOUT_MS) })
       .then((r) => (r.ok ? r.json() : null))
       .then((m: Record<string, { fingerprint?: string; keys?: string[] }> | null) => {
         const v = m?.[this.lang];
@@ -204,8 +208,8 @@ export class VoicePlayer {
     wake?.();
   }
 
-  private push(text: string, buffer: Promise<LiveAudio | null>) {
-    this.queue.push({ text, buffer });
+  private push(text: string, buffer: Promise<LiveAudio | null>, kind?: Segment["kind"]) {
+    this.queue.push({ text, buffer, kind });
     this.notify();
     if (!this.playing) {
       this.playing = true;
@@ -214,8 +218,8 @@ export class VoicePlayer {
     }
   }
 
-  private addText(text: string) {
-    for (const unit of speechUnits(this.lang, text)) this.push(unit, this.clip(unit));
+  private addText(text: string, kind?: "aside") {
+    for (const unit of speechUnits(this.lang, text)) this.push(unit, this.clip(unit), kind);
   }
 
   private addLive(unit: string, exp: number, sig: string, sentenceSpeech: boolean, audioStream: boolean) {
@@ -233,7 +237,7 @@ export class VoicePlayer {
     if (sentenceSpeech) this.pendingSynthesis = buffer.then(async (audio) => {
       if (audio instanceof PcmSpeech) await audio.waitForSuccessor();
     }, () => {});
-    this.push(unit, buffer);
+    this.push(unit, buffer, "live");
   }
 
   /** The pre-recorded clip for a unit, or null if there is none. */
@@ -247,7 +251,7 @@ export class VoicePlayer {
     }
     let clip = this.clips.get(key);
     if (!clip) {
-      clip = fetch(`/voice/${this.lang}/${key}.mp3`)
+      clip = fetch(`/voice/${this.lang}/${key}.mp3`, { signal: AbortSignal.timeout(CLIP_TIMEOUT_MS) })
         .then((r) => (r.ok ? r.arrayBuffer() : Promise.reject(new Error(String(r.status)))))
         .then((b) => this.context().decodeAudioData(b))
         .catch(() => null);
@@ -266,7 +270,7 @@ export class VoicePlayer {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ lang: this.lang, text, exp, sig, fp: m.fingerprint, ...(stream && { stream, sampleCount: true }) }),
-        signal,
+        signal: AbortSignal.any([signal, AbortSignal.timeout(stream ? STREAM_TIMEOUT_MS : LIVE_TIMEOUT_MS)]),
       });
       if (res.status === 409 && stream) throw new Error("streaming voice unavailable");
       if (res.status === 409) {
@@ -310,7 +314,7 @@ export class VoicePlayer {
       const buffer = await seg.buffer;
       if (gen !== this.gen) return;
       if (!buffer) {
-        emit("voice:unit", { text: seg.text, ms: 0, skipped: true });
+        emit("voice:unit", { text: seg.text, ms: 0, skipped: true, kind: seg.kind });
         continue;
       }
 
@@ -334,11 +338,11 @@ export class VoicePlayer {
       }
       if (gen !== this.gen) return;
       if (streaming) {
-        const end = await this.playStream(seg.text, buffer, gen, lastStreamEnd);
+        const end = await this.playStream(seg, buffer, gen, lastStreamEnd);
         if (end === false) return;
         lastStreamEnd = end;
       } else {
-        if (!(await this.play(seg.text, buffer, gen))) return;
+        if (!(await this.play(seg, buffer, gen))) return;
         lastStreamEnd = null;
       }
       lastEndedAt = performance.now();
@@ -350,9 +354,9 @@ export class VoicePlayer {
     }
   }
 
-  private async playStream(text: string, stream: PcmSpeech, gen: number, previousEnd: number | null): Promise<number | null | false> {
+  private async playStream({ text, kind }: Segment, stream: PcmSpeech, gen: number, previousEnd: number | null): Promise<number | null | false> {
     const ctx = this.context();
-    if (ctx.state !== "running") await ctx.resume().catch(() => {});
+    if (ctx.state !== "running") await Promise.race([ctx.resume().catch(() => {}), sleep(1000)]);
     if (ctx.state !== "running" || gen !== this.gen) {
       if (gen === this.gen) this.stop();
       return false;
@@ -361,6 +365,16 @@ export class VoicePlayer {
     let last: Promise<void> = Promise.resolve();
     const playbackStartedAt = performance.now();
     const early = !stream.complete;
+    const total = stream.plannedDuration ?? (stream.complete ? stream.duration : Math.max(stream.duration, text.length / 15));
+    const chunksScheduled: { start: number; duration: number; before: number }[] = [];
+    let scheduled = 0;
+    let finished = false;
+    const elapsed = () => {
+      if (finished) return total * 1000;
+      const time = ctx.currentTime;
+      const chunk = chunksScheduled.findLast(({ start }) => start <= time);
+      return chunk ? (chunk.before + Math.min(chunk.duration, time - chunk.start)) * 1000 : 0;
+    };
     try {
       for (let chunks = await stream.take(); chunks; chunks = await stream.take()) {
         if (gen !== this.gen) return false;
@@ -370,7 +384,8 @@ export class VoicePlayer {
           previousEnd === null ? 0 : previousEnd + STREAM_BOUNDARY_SECONDS,
         );
         const gapMs = first && previousEnd !== null ? Math.round((until - previousEnd) * 1000) : null;
-        if (until <= ctx.currentTime) throw new Error("PCM playback underrun");
+        // Resume after a delayed chunk and leave the caption paused through the audio gap.
+        if (until <= ctx.currentTime) until = ctx.currentTime + SCHEDULING_LEAD_SECONDS;
         const length = chunks.reduce((sum, chunk) => sum + chunk.length, 0);
         const buffer = ctx.createBuffer(1, length, PCM_SAMPLE_RATE);
         const channel = buffer.getChannelData(0);
@@ -390,16 +405,16 @@ export class VoicePlayer {
             resolve();
           };
         });
+        chunksScheduled.push({ start: until, duration: buffer.duration, before: scheduled });
         source.start(until);
+        scheduled += buffer.duration;
         until += buffer.duration;
         if (first) {
           if (!this.speaking) {
             this.speaking = true;
             emit("character:speech-start", { analyser: this.analyser });
           }
-          // The total is only known at the end of a progressive sentence.
-          const seconds = stream.plannedDuration ?? (stream.complete ? stream.duration : Math.max(stream.duration, text.length / 15));
-          emit("voice:unit", { text, ms: seconds * 1000 });
+          emit("voice:unit", { text, ms: total * 1000, kind, elapsed, progressive: early });
           const boundary = gapMs === null ? "" : `, ${gapMs} ms since previous sentence`;
           console.debug(`[voice] PCM playback start ${text.length} chars, ${Math.round(stream.duration * 1000)} ms buffered, ${early ? "progressive" : "fully buffered"}${boundary}`);
         }
@@ -409,17 +424,18 @@ export class VoicePlayer {
       if (gen !== this.gen) return false;
       // Do not resume a sentence after its audio timeline has broken.
       console.warn("[voice] PCM sentence interrupted:", String(error));
-      if (until === null) emit("voice:unit", { text, ms: 0, skipped: true });
+      if (until === null) emit("voice:unit", { text, ms: 0, skipped: true, kind });
       until = null;
     }
     await last;
+    finished = true;
     return gen === this.gen ? until : false;
   }
 
   /** Plays one buffer to the end. Returns false if audio isn't allowed yet (no gesture). */
-  private async play(text: string, buffer: AudioBuffer, gen: number): Promise<boolean> {
+  private async play({ text, kind }: Segment, buffer: AudioBuffer, gen: number): Promise<boolean> {
     const ctx = this.context();
-    if (ctx.state !== "running") await ctx.resume().catch(() => {});
+    if (ctx.state !== "running") await Promise.race([ctx.resume().catch(() => {}), sleep(1000)]);
     if (ctx.state !== "running" || gen !== this.gen) {
       if (gen === this.gen) this.stop();
       return false;
@@ -435,7 +451,7 @@ export class VoicePlayer {
     await new Promise<void>((resolve) => {
       src.onended = () => resolve();
       src.start();
-      emit("voice:unit", { text, ms: buffer.duration * 1000 });
+      emit("voice:unit", { text, ms: buffer.duration * 1000, kind });
     });
     if (this.source === src) this.source = null;
     return true;

@@ -49,9 +49,11 @@ export class CaptionPacer {
   private spans: { unit: string; end: number }[] = [];
   private cursor = 0; // spans before this have started (or been typed)
   private shown = 0; // characters revealed so far
-  private anim: { from: number; to: number; start: number; ms: number } | null = null;
+  private anim: { from: number; to: number; start: number; ms: number; elapsed?: () => number } | null = null;
   private audioUntil = -Infinity; // audio is playing until then (any unit, a filler included)
   private heardAudio = false;
+  private signedStream = false;
+  private queued = 0;
   private readySince: number | null = null; // when the unit at the cursor became ready to show
   private unpaced = false; // no audio is coming: show text as it arrives
   private cancel: (() => void) | null = null;
@@ -75,18 +77,32 @@ export class CaptionPacer {
     this.tick();
   }
 
+  /** A stream that advertises speech can take more than the local clip timeout to produce it. */
+  expectSignedStream() {
+    this.signedStream = true;
+  }
+
+  /** A signed unit is queued for playback. Wait for the player's start or skip event. */
+  unitQueued() {
+    this.queued++;
+  }
+
   /** Audio for a unit started; it lasts `ms`. Units not in this reply (a filler) only count as audio. */
-  unitStarted(unit: string, ms: number) {
+  unitStarted(unit: string, ms: number, kind?: "live" | "aside", elapsed?: () => number) {
     const now = this.clock.now();
     this.audioUntil = now + ms;
+    if (kind === "live") this.queued = Math.max(0, this.queued - 1);
+    if (kind === "aside" || this.unpaced) return;
     const i = this.find(unit);
     if (i < 0) return;
     this.heardAudio = true;
-    this.startUnit(i, ms * this.cfg.audioFraction);
+    this.startUnit(i, ms * this.cfg.audioFraction, elapsed);
   }
 
   /** A unit had no audio: type it out. */
-  unitSkipped(unit: string) {
+  unitSkipped(unit: string, kind?: "live" | "aside") {
+    if (kind === "live") this.queued = Math.max(0, this.queued - 1);
+    if (kind === "aside" || this.unpaced) return;
     const i = this.find(unit);
     if (i >= 0) this.startUnit(i, this.typingMs(i));
   }
@@ -118,10 +134,14 @@ export class CaptionPacer {
     return ((this.spans[i].end - this.startOf(i)) / this.cfg.typingCps) * 1000;
   }
 
-  private startUnit(i: number, ms: number) {
+  private startUnit(i: number, ms: number, elapsed?: () => number) {
     // Anything before this unit (a unit with no audio we never heard about) appears at once.
-    this.show(this.startOf(i));
-    this.anim = { from: this.startOf(i), to: this.spans[i].end, start: this.clock.now(), ms: Math.max(ms, 1) };
+    const start = this.startOf(i);
+    const end = this.spans[i].end;
+    this.show(start);
+    const unit = this.text.slice(start, end);
+    const leadingWhitespace = unit.length - unit.trimStart().length;
+    this.anim = { from: start + leadingWhitespace, to: end, start: this.clock.now(), ms: Math.max(ms, 1), elapsed };
     this.cursor = i + 1;
     this.readySince = null;
   }
@@ -146,11 +166,14 @@ export class CaptionPacer {
       this.show(this.text.length);
     } else {
       if (this.anim) {
-        const t = Math.min(1, (now - this.anim.start) / this.anim.ms);
-        this.show(Math.floor(this.anim.from + (this.anim.to - this.anim.from) * t));
+        const elapsed = this.anim.elapsed?.() ?? now - this.anim.start;
+        const t = Math.min(1, elapsed / this.anim.ms);
+        if (t > 0) this.show(Math.floor(this.anim.from + (this.anim.to - this.anim.from) * t));
         if (t >= 1) this.anim = null;
       }
-      if (!this.anim && this.cursorReady()) {
+      if (!this.anim && this.signedStream && this.final && !this.queued) {
+        this.unpaced = true;
+      } else if (!this.anim && !this.signedStream && !this.queued && this.cursorReady()) {
         this.readySince ??= Math.max(now, this.audioUntil);
         if (now - Math.max(this.readySince, this.audioUntil) >= this.cfg.waitForAudioMs) {
           if (!this.heardAudio) {
@@ -161,7 +184,7 @@ export class CaptionPacer {
         }
       }
     }
-    if (this.final && !this.anim && (this.unpaced || this.cursor >= this.spans.length)) {
+    if (this.final && !this.anim && (this.unpaced || (!this.queued && this.cursor >= this.spans.length))) {
       this.show(this.text.length);
       if (this.shown >= this.text.length || !this.text) {
         this.dispose();

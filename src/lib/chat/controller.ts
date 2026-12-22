@@ -323,10 +323,10 @@ export class ChatController {
     if (!this.voiceCaptions || reducedMotion() || typeof window === "undefined" || !window.addEventListener) return null;
     const pacer = new CaptionPacer(this.lang, reveal);
     const onUnit = (e: Event) => {
-      const d = (e as CustomEvent<{ text?: string; ms?: number; skipped?: boolean }>).detail ?? {};
+      const d = (e as CustomEvent<{ text?: string; ms?: number; skipped?: boolean; kind?: "live" | "aside"; elapsed?: () => number }>).detail ?? {};
       if (typeof d.text !== "string") return;
-      if (d.skipped) pacer.unitSkipped(d.text);
-      else pacer.unitStarted(d.text, typeof d.ms === "number" ? d.ms : 0);
+      if (d.skipped) pacer.unitSkipped(d.text, d.kind);
+      else pacer.unitStarted(d.text, typeof d.ms === "number" ? d.ms : 0, d.kind, d.elapsed);
     };
     const onStop = () => pacer.stop();
     window.addEventListener("voice:unit", onUnit);
@@ -615,12 +615,17 @@ export class ChatController {
           sentenceSpeech = ev.sentenceSpeech === true;
           audioStream = ev.audioStream === true;
           if (pacer) pacer.sentenceSpeech = sentenceSpeech;
+          if (ev.voice === true) pacer?.expectSignedStream();
+          if (ev.voice === false) pacer?.stop();
         }
         else if (ev.type === "delta") {
           tagged += ev.text;
           write(tags.push(ev.text));
         }
-        else if (ev.type === "say") emit("chat:say", { text: ev.text, exp: ev.exp, sig: ev.sig, sentenceSpeech, audioStream });
+        else if (ev.type === "say") {
+          pacer?.unitQueued();
+          emit("chat:say", { text: ev.text, exp: ev.exp, sig: ev.sig, sentenceSpeech, audioStream });
+        }
         else if (ev.type === "error") {
           failed = true;
           errorText = this.strings.errors[ev.code === "interrupted" ? "interrupted" : "unavailable"];
