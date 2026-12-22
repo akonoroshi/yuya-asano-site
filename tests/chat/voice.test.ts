@@ -9,6 +9,8 @@ let played: string[] = [];
 let events: string[] = [];
 let fetches: string[] = [];
 let ttsBodies: { text: string; fp: string }[] = [];
+let streamTts: ((text: string) => Promise<Response>) | undefined;
+let scheduled: { start: number; duration: number }[] = [];
 let clipUnits: string[] = []; // units with a pre-recorded clip
 let ttsStatus = 200;
 let firstTts: Promise<void> | undefined;
@@ -26,6 +28,9 @@ for (const name of ["character:speech-start", "character:speech-end", "character
 
 const label = (b: ArrayBuffer) => new TextDecoder().decode(b);
 class FakeAudioContext {
+  get currentTime() {
+    return performance.now() / 1000;
+  }
   get state() {
     return contextState;
   }
@@ -41,15 +46,24 @@ class FakeAudioContext {
   async decodeAudioData(b: ArrayBuffer) {
     return { label: label(b) };
   }
+  createBuffer(_channels: number, length: number, sampleRate: number) {
+    const pcm = new Float32Array(length);
+    return { label: "pcm", duration: length / sampleRate, getChannelData: () => pcm };
+  }
   createBufferSource() {
     const src = {
-      buffer: null as { label: string } | null,
+      buffer: null as { label: string; duration?: number } | null,
       onended: null as null | (() => void),
       timer: undefined as ReturnType<typeof setTimeout> | undefined,
       connect() {},
-      start() {
-        played.push(src.buffer!.label);
-        src.timer = setTimeout(() => src.onended?.(), 5);
+      disconnect() {},
+      start: (when?: number) => {
+        const buffer = src.buffer!;
+        played.push(buffer.label);
+        const duration = buffer.duration ?? 0;
+        if (when !== undefined) scheduled.push({ start: when, duration });
+        src.timer = setTimeout(() => src.onended?.(),
+          when === undefined ? 5 : (when + duration - this.currentTime) * 1000);
       },
       stop() {
         clearTimeout(src.timer);
@@ -75,6 +89,7 @@ g.fetch = async (url: string, init?: RequestInit) => {
   if (url === "/api/tts") {
     const body = JSON.parse(String(init!.body));
     ttsBodies.push(body);
+    if (body.stream && streamTts) return streamTts(body.text);
     if (ttsBodies.length === 1) await firstTts;
     return new Response(`live:${body.text}`, { status: ttsStatus });
   }
@@ -99,6 +114,8 @@ beforeEach(() => {
   ttsBodies = [];
   ttsStatus = 200;
   firstTts = undefined;
+  streamTts = undefined;
+  scheduled = [];
   contextState = "running";
   // A fresh player per test (each one listens on window, so earlier ones are turned off).
   player?.setEnabled(false);
@@ -163,6 +180,34 @@ test("live sentences give the first synthesis request priority and play in reply
   }
   await until(() => events.includes("character:speech-end"));
   assert.deepEqual(played, reply.map((text) => `live:${text}`));
+});
+
+test("a queued streaming sentence can use the opening lead for a short boundary", async () => {
+  clipUnits = [];
+  let release!: () => void;
+  const gate = new Promise<void>((resolve) => { release = resolve; });
+  const reply = ["First sentence.", "Second sentence."];
+  streamTts = async (text) => {
+    if (text === reply[1]) await gate;
+    const payloadBytes = 4800;
+    const frame = new Uint8Array(4 + payloadBytes + 4);
+    new DataView(frame.buffer).setUint32(0, payloadBytes, true);
+    return new Response(frame, { headers: { "X-Audio-Format": "s16le-framed" } });
+  };
+  player.setEnabled(true);
+  emit("chat:reply-start", {});
+  for (const text of reply) emit("chat:say", { text, exp: 9e9, sig: "sig", sentenceSpeech: true, audioStream: true });
+  emit("chat:reply-end");
+  try {
+    await until(() => ttsBodies.length === 2);
+    assert.deepEqual(scheduled, []);
+  } finally {
+    release();
+  }
+  await until(() => events.includes("character:speech-end"));
+  assert.equal(scheduled.length, 2);
+  const gap = scheduled[1].start - scheduled[0].start - scheduled[0].duration;
+  assert.ok(gap >= 0.069 && gap < 0.12, `scheduled gap was ${gap}s`);
 });
 
 test("an LLM reply: the filler first, then each signed sentence (a clip if there is one, else live)", async () => {

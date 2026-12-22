@@ -30,7 +30,10 @@ import { speechKey, speechUnits } from "./speech.ts";
 import type { Lang } from "./types.ts";
 
 const STORAGE_KEY = "chat:voice"; // "on" | "off", per tab
-const GAP_MS = 120; // between units, so sentences don't run together
+const GAP_MS = 120; // between recorded or complete MP3 units
+const STREAM_BOUNDARY_SECONDS = 0.07;
+const SCHEDULING_LEAD_SECONDS = 0.04;
+const STREAM_LOOKAHEAD_MS = 1350;
 const MAX_LIVE_FAILURES = 2; // then stop asking the server for the rest of the page view
 const CLIP_CACHE = 64;
 const BACKCHANNEL_VOLUME = 0.6; // softer than her replies: she's listening, not taking the turn
@@ -292,6 +295,9 @@ export class VoicePlayer {
   /* ---------- Playing ---------- */
 
   private async loop(gen: number) {
+    let lastEndedAt: number | null = null;
+    let lastStreamEnd: number | null = null;
+    let firstStream = true;
     while (gen === this.gen) {
       const seg = this.queue.shift();
       if (!seg) {
@@ -305,11 +311,29 @@ export class VoicePlayer {
         emit("voice:unit", { text: seg.text, ms: 0, skipped: true });
         continue;
       }
-      const completed = buffer instanceof PcmSpeech
-        ? await this.playStream(seg.text, buffer, gen)
-        : await this.play(seg.text, buffer, gen);
-      if (!completed) return;
-      if (gen === this.gen && (this.queue.length || this.open)) await sleep(GAP_MS);
+
+      const streaming = buffer instanceof PcmSpeech;
+      if (streaming && firstStream) {
+        firstStream = false;
+        const next = this.queue[0];
+        // Build a little extra lead once, while synthesis continues in order.
+        // Single-sentence replies and an already-ready successor start immediately.
+        if (next) await Promise.race([next.buffer, sleep(STREAM_LOOKAHEAD_MS)]);
+      }
+      if (lastEndedAt !== null && (!streaming || lastStreamEnd === null)) {
+        const gap = GAP_MS - (performance.now() - lastEndedAt);
+        if (gap > 0) await sleep(gap);
+      }
+      if (gen !== this.gen) return;
+      if (streaming) {
+        const end = await this.playStream(seg.text, buffer, gen, lastStreamEnd);
+        if (end === false) return;
+        lastStreamEnd = end;
+      } else {
+        if (!(await this.play(seg.text, buffer, gen))) return;
+        lastStreamEnd = null;
+      }
+      lastEndedAt = performance.now();
     }
     if (gen === this.gen) {
       this.playing = false;
@@ -318,7 +342,7 @@ export class VoicePlayer {
     }
   }
 
-  private async playStream(text: string, stream: PcmSpeech, gen: number): Promise<boolean> {
+  private async playStream(text: string, stream: PcmSpeech, gen: number, previousEnd: number | null): Promise<number | null | false> {
     const ctx = this.context();
     if (ctx.state !== "running") await ctx.resume().catch(() => {});
     if (ctx.state !== "running" || gen !== this.gen) {
@@ -333,7 +357,11 @@ export class VoicePlayer {
       for (let chunks = await stream.take(); chunks; chunks = await stream.take()) {
         if (gen !== this.gen) return false;
         const first = until === null;
-        until ??= ctx.currentTime + 0.04;
+        until ??= Math.max(
+          ctx.currentTime + SCHEDULING_LEAD_SECONDS,
+          previousEnd === null ? 0 : previousEnd + STREAM_BOUNDARY_SECONDS,
+        );
+        const gapMs = first && previousEnd !== null ? Math.round((until - previousEnd) * 1000) : null;
         if (until <= ctx.currentTime) throw new Error("PCM playback underrun");
         const length = chunks.reduce((sum, chunk) => sum + chunk.length, 0);
         const buffer = ctx.createBuffer(1, length, PCM_SAMPLE_RATE);
@@ -364,7 +392,8 @@ export class VoicePlayer {
           // The total is only known at the end of a progressive sentence.
           const seconds = stream.plannedDuration ?? (stream.complete ? stream.duration : Math.max(stream.duration, text.length / 15));
           emit("voice:unit", { text, ms: seconds * 1000 });
-          console.debug(`[voice] PCM playback start ${text.length} chars, ${Math.round(stream.duration * 1000)} ms buffered, ${early ? "progressive" : "fully buffered"}`);
+          const boundary = gapMs === null ? "" : `, ${gapMs} ms since previous sentence`;
+          console.debug(`[voice] PCM playback start ${text.length} chars, ${Math.round(stream.duration * 1000)} ms buffered, ${early ? "progressive" : "fully buffered"}${boundary}`);
         }
       }
       console.debug(`[voice] PCM stream complete ${Math.round(stream.duration * 1000)} ms audio, ${early ? Math.round(performance.now() - playbackStartedAt) : 0} ms after playback start`);
@@ -373,9 +402,10 @@ export class VoicePlayer {
       // Do not resume a sentence after its audio timeline has broken.
       console.warn("[voice] PCM sentence interrupted:", String(error));
       if (until === null) emit("voice:unit", { text, ms: 0, skipped: true });
+      until = null;
     }
     await last;
-    return gen === this.gen;
+    return gen === this.gen ? until : false;
   }
 
   /** Plays one buffer to the end. Returns false if audio isn't allowed yet (no gesture). */
