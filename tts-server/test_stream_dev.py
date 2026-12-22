@@ -1,7 +1,7 @@
 import struct
 import unittest
 
-from stream_dev import SAMPLE_RATE, decode_voicevox_wav
+from stream_dev import SAMPLE_RATE, decode_voicevox_wav, voicevox_synthesis_route
 
 
 def wave(payload, channels=1):
@@ -33,3 +33,17 @@ class VoicevoxWavTest(unittest.IsolatedAsyncioTestCase):
                 with self.assertRaises(ValueError):
                     async for _ in decode_voicevox_wav(fragments(invalid)):
                         pass
+
+
+class VoicevoxRouteTest(unittest.TestCase):
+    def test_short_query_uses_one_pass_and_long_query_still_streams(self):
+        mora = {"consonant_length": 0.1, "vowel_length": 0.2}
+        query = {
+            "accent_phrases": [{"moras": [mora] * 6}],
+            "speedScale": 1,
+            "prePhonemeLength": 0.1,
+            "postPhonemeLength": 0.1,
+        }
+        self.assertEqual(voicevox_synthesis_route(query), "/synthesis")
+        query["accent_phrases"][0]["pause_mora"] = {"consonant_length": None, "vowel_length": 1.5}
+        self.assertEqual(voicevox_synthesis_route(query), "/streaming_synthesis")

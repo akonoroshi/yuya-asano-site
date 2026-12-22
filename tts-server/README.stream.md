@@ -35,5 +35,7 @@ pointing to the VOICEVOX Engine 0.26.2 service and
 Check the sidecar's `/healthz` for the separate Japanese base and stream
 fingerprints. The sidecar uses the shared voice settings and reading lexicon
 to create one audio query for the full utterance and streams the engine's
-native 24 kHz PCM samples. The stream fingerprint includes the upstream
+native 24 kHz PCM samples. For estimated durations up to 3.35 seconds,
+the engine generates the short utterance in one pass to reduce overhead.
+Longer utterances use native incremental synthesis. The stream fingerprint includes the upstream
 engine's voice identity and settings.

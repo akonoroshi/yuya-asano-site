@@ -146,6 +146,7 @@ WAV_HEADER = struct.Struct("<4sI8sIHHIIHH4sI")
 PCM_FRAME_BYTES = SAMPLE_RATE // 10 * 2
 PCM_SAMPLE_COUNT_FLAG = 0x8000_0000
 VOICEVOX_SEGMENT_SECONDS = 1.5
+VOICEVOX_SHORT_SECONDS = 3.35
 
 
 async def decode_voicevox_wav(chunks):
@@ -180,6 +181,20 @@ async def decode_voicevox_wav(chunks):
         raise ValueError("Incomplete VOICEVOX WAV")
 
 
+def voicevox_synthesis_route(query):
+    """Avoid the segmented decoder overhead when the whole query is short."""
+    phoneme_seconds = 0.0
+    for phrase in query["accent_phrases"]:
+        moras = phrase["moras"]
+        pause = phrase.get("pause_mora")
+        if pause:
+            moras = [*moras, pause]
+        for mora in moras:
+            phoneme_seconds += (mora["consonant_length"] or 0) + mora["vowel_length"]
+    duration = phoneme_seconds / query["speedScale"] + query["prePhonemeLength"] + query["postPhonemeLength"]
+    return "/synthesis" if duration <= VOICEVOX_SHORT_SECONDS else "/streaming_synthesis"
+
+
 class StreamingVoicevox:
     def __init__(self, base_fingerprint, voice):
         self.lock = asyncio.Lock()
@@ -189,7 +204,7 @@ class StreamingVoicevox:
         self.variant_fingerprint = fingerprint({
             "base": base_fingerprint,
             "upstream": voice.fingerprint,
-            "route": "streaming_synthesis",
+            "route": "short_or_streaming_synthesis",
             "app": sha256_file(Path(__file__)),
         })
 
@@ -199,10 +214,11 @@ class StreamingVoicevox:
             response = await http.post("/audio_query", params={**params, "text": self.voice.apply_readings(text)})
             response.raise_for_status()
             query = self.voice.configure_query(response.json())
-            # Send the whole query once so the accent and intonation context
-            # survives VOICEVOX's internal audio segment boundaries.
-            params["segment_length"] = VOICEVOX_SEGMENT_SECONDS
-            async with http.stream("POST", "/streaming_synthesis", params=params, json=query) as response:
+            # Both routes take the full query and return the same PCM WAV.
+            route = voicevox_synthesis_route(query)
+            if route == "/streaming_synthesis":
+                params["segment_length"] = VOICEVOX_SEGMENT_SECONDS
+            async with http.stream("POST", route, params=params, json=query) as response:
                 response.raise_for_status()
                 size = int(response.headers["Content-Length"]) - WAV_HEADER.size
                 if size <= 0 or size % 2 or size > SAMPLE_RATE * 90 * 2:
