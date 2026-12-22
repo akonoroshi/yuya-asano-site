@@ -113,3 +113,19 @@ test("a queued hold remembers its release, and an interrupted hold plays its pre
   assert.equal(remaining.at(-1), undefined);
   assert.ok(motion.getDebugHistory().every(({ intent }) => intent !== "farewell"));
 });
+
+test("the mobile starter plays the greeting and queues a full-catalog hold until its tracks arrive", () => {
+  let fullCatalog = false;
+  const available = (id: string) => fullCatalog || id.includes("greet_v1") || id.includes("ack_v1");
+  const { motion, frames } = stage(new ShinoMotion({ greet_v1: .6, cross_arms_v1: .6 }, undefined, true), available);
+  motion.enqueue("greet");
+  motion.hold("cross_arms_start");
+  motion.hold("cross_arms_release");
+  const startup = frames(8);
+  assert.ok(startup.some(({ frame }) => frame.preparedGesture?.id === "greet_v1"));
+  assert.ok(startup.every(({ frame }) => frame.preparedGesture?.id !== "cross_arms_v1"));
+  fullCatalog = true;
+  const upgraded = frames(8).map(({ frame }) => frame.preparedGesture?.id);
+  assert.ok(upgraded.indexOf("cross_arms_v1") >= 0);
+  assert.ok(upgraded.includes('["cross_arms_v1","release"]'));
+});

@@ -1,4 +1,5 @@
 // @ts-check
+import { existsSync, readFileSync } from "node:fs";
 import { defineConfig } from "astro/config";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -6,6 +7,11 @@ import { characterCheckout, characterStage, requirePreparedFrames, shinoPrepared
 
 const shinoExitSeconds = shinoPreparedExitSeconds();
 const shinoAnimation = Object.keys(shinoExitSeconds).length > 0;
+
+const shinoMobileProofsFile = new URL("./public/characters/shino-website/mobile-proofs.json", import.meta.url);
+const shinoMobileProofs = shinoWebsiteMotion && existsSync(shinoMobileProofsFile)
+  ? Object.fromEntries(Object.entries(JSON.parse(readFileSync(shinoMobileProofsFile, "utf8")))
+    .map(([file, proof]) => ["/characters/shino-website/" + file, proof])) : {};
 
 export default defineConfig({
   // Set the base URL for the site.
@@ -23,6 +29,7 @@ export default defineConfig({
     define: {
       __SHINO_CERTIFIED_PLAYBACK__: JSON.stringify(shinoAnimation),
       __SHINO_WEBSITE_MOTION__: JSON.stringify(shinoWebsiteMotion),
+      __SHINO_MOBILE_PROOFS__: JSON.stringify(shinoMobileProofs),
       __SHINO_PREPARED_EXIT_SECONDS__: JSON.stringify(shinoExitSeconds),
     },
     ...(shinoAnimation && {

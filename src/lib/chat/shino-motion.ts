@@ -13,10 +13,12 @@ export class ShinoMotion extends CompanionMotion {
   private queue: Gesture[] = [];
   private playing?: { gesture: Gesture; startsAt: number; returnsAt: number; releaseApplied?: boolean };
   private sampled = false;
+  private readonly progressive: boolean;
   private readonly preparedExits = new Map<string, { track: string; seconds: number; release: boolean }>();
 
-  constructor(exitSeconds: Readonly<Record<string, number>> = {}, options?: CompanionMotionOptions) {
+  constructor(exitSeconds: Readonly<Record<string, number>> = {}, options?: CompanionMotionOptions, progressive = false) {
     super("default", options);
+    this.progressive = progressive;
     for (const [id, seconds] of Object.entries(exitSeconds)) {
       const track = JSON.stringify([id, "exit"]);
       this.preparedExits.set(id, { track, seconds, release: false });
@@ -71,8 +73,11 @@ export class ShinoMotion extends CompanionMotion {
   override sample(now: number, options: SampleOptions) {
     if (options.speaking) this.clearListeningCues();
     if (this.sampled && !this.playing) {
-      const next = this.queue.shift();
-      if (next) this.startGesture(next, now, options);
+      const next = this.queue[0];
+      if (next && this.isReady(next, options)) {
+        this.queue.shift();
+        this.startGesture(next, now, options);
+      }
     }
     const playing = this.playing;
     if (playing?.gesture.kind === "hold" && (playing.gesture.released || options.reducedMotion) && !playing.releaseApplied) {
@@ -103,6 +108,15 @@ export class ShinoMotion extends CompanionMotion {
       this.playing = undefined;
     }
     return prepared ? frame : this.idle.sample(now, sampleOptions);
+  }
+
+  private isReady(gesture: Gesture, options: SampleOptions) {
+    if (!this.progressive || options.hasPreparedGesture?.("cross_arms_v1")) return true;
+    if (gesture.kind === "listening") return options.hasPreparedGesture?.("ack_v1");
+    if (gesture.kind === "reply" && gesture.intent === "greet") return options.hasPreparedGesture?.("greet_v1");
+    if (gesture.kind === "reply" && gesture.intent === "ack") return options.hasPreparedGesture?.("ack_v1");
+    // The starter catalog has no other cues. Keep them queued until the full catalog is installed.
+    return false;
   }
 
   private startGesture(gesture: Gesture, now: number, options: SampleOptions) {

@@ -6,18 +6,18 @@ import { armFoldTags, gestureLibrary, internalIntents, palmsTogetherGesture, pub
 import { characterEvents } from "../lib/chat/character-events";
 import { ShinoMotion } from "../lib/chat/shino-motion";
 import { isCuratedHoldTag } from "../lib/chat/tags";
-import { shinoModel, mobileShinoModel, foldHoldTiming } from "./shino-prepared-model";
+import { shinoModel, mobileShinoModel, mobileProofs, mobileStartup, foldHoldTiming } from "./shino-prepared-model";
 
 const seatedAnimationUrl = "/characters/animations/study-seated.vrma";
 const knownIntents = new Set<Intent>([...publicIntents, ...internalIntents]);
 const moods = new Set<Mood>(["neutral", "focused", "happy", "concerned", "relaxed"]);
 declare const __SHINO_PREPARED_EXIT_SECONDS__: Readonly<Record<string, number>>;
 
-const createShinoMotion = () => new ShinoMotion(__SHINO_PREPARED_EXIT_SECONDS__, {
+const createShinoMotion = (progressive = false) => new ShinoMotion(__SHINO_PREPARED_EXIT_SECONDS__, {
   ...(Object.hasOwn(__SHINO_PREPARED_EXIT_SECONDS__, palmsTogetherGesture.id)
     ? { gestures: [...gestureLibrary, palmsTogetherGesture] } : {}),
   ...(foldHoldTiming ? { preparedHoldTiming: foldHoldTiming } : {}),
-});
+}, progressive);
 const avatarMood = (value: Mood): ComponentProps<typeof AvatarStage>["mood"] =>
   value === "happy" ? "happy" : value === "focused" || value === "concerned" ? "thinking"
     : value === "relaxed" ? "encourage" : "neutral";
@@ -31,7 +31,8 @@ function CharacterView({ slot, pending, lowMemory, onMobileFailure }: {
   lowMemory: boolean;
   onMobileFailure?: () => void;
 }) {
-  const [motion, setMotion] = useState(createShinoMotion);
+  const progressive = lowMemory ? mobileStartup : undefined;
+  const [motion, setMotion] = useState(() => createShinoMotion(!!progressive));
   const audioLevel = useRef(0);
   const analyser = useRef<AnalyserNode | undefined>(undefined);
   const loadedOnce = useRef(false);
@@ -73,7 +74,7 @@ function CharacterView({ slot, pending, lowMemory, onMobileFailure }: {
         loadedOnce.current = false;
         analyser.current = undefined;
         audioLevel.current = 0;
-        setMotion(createShinoMotion);
+        setMotion(() => createShinoMotion(!!progressive));
         setMood("relaxed");
       }
     };
@@ -137,7 +138,7 @@ function CharacterView({ slot, pending, lowMemory, onMobileFailure }: {
     return () => {
       for (const name of characterEvents) window.removeEventListener(name, handlers[name]);
     };
-  }, [motion, slot, unavailable]);
+  }, [motion, progressive, slot, unavailable]);
 
   useEffect(() => {
     if (!active || !speaking) return;
@@ -165,6 +166,8 @@ function CharacterView({ slot, pending, lowMemory, onMobileFailure }: {
   const stageProps = {
     model: lowMemory ? mobileShinoModel : shinoModel,
     lowMemory,
+    mobileStartup: progressive,
+    mobileProofs: lowMemory ? mobileProofs : undefined,
     onUnavailable: () => {
       onMobileFailure?.();
       setUnavailable(true);
