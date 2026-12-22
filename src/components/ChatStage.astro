@@ -342,8 +342,23 @@ const page = mode === "page";
   .chat-stage .lang-switch:hover {
     background: var(--hover);
   }
-  /* On phones the pills show icons only; the label stays for screen readers. */
   @media (max-width: 560px) {
+    /* The renderer frames the seated model to its height. A shorter stage
+       leaves room for arm movement above the chat dock on portrait screens. */
+    .chat-character-renderer {
+      height: 76%;
+      mask-image: linear-gradient(to bottom, black calc(100% - 3rem), transparent);
+    }
+
+    .chat-stage .chat-stage-id {
+      padding: 6px 10px;
+      line-height: 1.25;
+    }
+    .chat-stage-role {
+      font-size: 12px;
+    }
+
+    /* Keep the pill labels accessible when only the icons are visible. */
     .chat-stage-pill:has(.chat-stage-label) {
       padding: 0;
       justify-content: center;
