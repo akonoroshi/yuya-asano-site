@@ -204,7 +204,7 @@ isn't available, turns end on pauses in the recognizer's results instead (slower
   so it isn't an intrusive interstitial for visitors arriving from search. Your name and role are
   the page's `<h1>`, so recruiters and search engines see them without any interaction.
 - **Every other page** (`ChatLauncher.astro`, added by `Base.astro`): a 56px round button in the
-  bottom-right corner, with a hint ("Ask me about Yuya") on wide screens. Clicking it opens the
+  bottom-right corner, with a hint ("Ask me about Yuya"). Clicking it opens the
   same full-screen layout in a modal `<dialog>`: focus moves in, Esc closes it (first closing the
   transcript if it's open), and the page behind doesn't scroll. Nothing chat-related downloads
   until the first click. The "Talk to my AI companion" link on the portfolio page opens it too.

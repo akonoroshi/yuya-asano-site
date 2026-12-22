@@ -94,8 +94,10 @@ const still = Object.values(stills)[0]?.default;
     display: flex;
     align-items: center;
     gap: 10px;
+    max-width: calc(100% - max(16px, env(safe-area-inset-left)) - max(16px, env(safe-area-inset-right)));
   }
   .chat-launcher-face {
+    flex: none;
     display: grid;
     place-items: center;
     width: 56px;
@@ -127,9 +129,8 @@ const still = Object.values(stills)[0]?.default;
     outline: 2px solid var(--focus);
     outline-offset: 3px;
   }
-  /* The hint shows only where there is room beside the page's 640px column. */
   .chat-launcher-hint {
-    display: none;
+    min-width: 0;
     padding: 6px 12px;
     border: 1px solid var(--line);
     border-radius: 999px;
@@ -137,12 +138,7 @@ const still = Object.values(stills)[0]?.default;
     color: var(--ink);
     font-size: 14px;
     font-weight: 500;
-    white-space: nowrap;
-  }
-  @media (min-width: 1080px) {
-    .chat-launcher-hint {
-      display: inline-block;
-    }
+    overflow-wrap: anywhere;
   }
 
   /* The dialog is the full screen: same experience as the home page. */
