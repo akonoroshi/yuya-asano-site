@@ -93,24 +93,29 @@ const page = mode === "page";
 
 <script>
   import { characterEvents } from "../lib/chat/character-events";
-  import { useCharacterPortrait } from "../lib/chat/character-platform";
+  import { beginMobileCharacterSession, isAppleMobile } from "../lib/chat/character-platform";
 
   declare const __SHINO_CERTIFIED_PLAYBACK__: boolean;
+  declare const __SHINO_WEBSITE_MOTION__: boolean;
 
   if (__SHINO_CERTIFIED_PLAYBACK__) document.querySelectorAll<HTMLElement>("[data-character-slot]").forEach((slot) => {
-    if (useCharacterPortrait(navigator)) {
-      slot.dataset.characterState = "portrait";
-      return;
-    }
+    const lowMemory = isAppleMobile(navigator);
     const load = async () => {
+      const onMobileFailure = lowMemory && __SHINO_WEBSITE_MOTION__
+        ? beginMobileCharacterSession(() => window.sessionStorage, window) : undefined;
+      if (lowMemory && !onMobileFailure) {
+        slot.dataset.characterState = "portrait";
+        return;
+      }
       slot.dataset.characterState = "loading";
       const pending: Event[] = [];
       const capture = (event: Event) => pending.push(event);
       for (const name of characterEvents) window.addEventListener(name, capture);
       try {
         const { mountCharacter } = await import("./CharacterMount");
-        mountCharacter(slot, pending);
+        mountCharacter(slot, pending, lowMemory, onMobileFailure);
       } catch (error) {
+        onMobileFailure?.();
         slot.dataset.characterState = "unavailable";
         console.warn("Unable to start the character renderer", error);
       } finally {

@@ -3,6 +3,8 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { characterAssets, shinoPreparedExitSeconds, shinoWebsiteManifests, websiteMotionDirectory } from "./character-checkout.mjs";
 
+import { packMobileCharacterMotion } from "./pack-mobile-character-motion.mjs";
+
 const destination = fileURLToPath(new URL("../public/characters/", import.meta.url));
 
 const files = ["avatars/shino.png", "avatars/LICENSES.md"];
@@ -34,3 +36,7 @@ await Promise.all(assets.map(async ([source, file]) => {
   await mkdir(dirname(target), { recursive: true });
   await copyFile(source, target);
 }));
+
+for (const manifest of manifests) {
+  await packMobileCharacterMotion(websiteMotionDirectory, join(destination, "shino-website"), manifest);
+}

@@ -22,3 +22,10 @@ export const shinoModel = {
     originalPreparedVariant: { modelUrl: base.modelUrl, gesturesUrl: path + "/other.parts.json" },
   } : {}),
 };
+
+export const mobileShinoModel = {
+  ...shinoModel,
+  preparedGesturesUrl: path + "/fold-mobile.json",
+  cupPlacementGesturesUrl: path + "/fold-mobile.json",
+  originalPreparedVariant: { modelUrl: base.modelUrl, gesturesUrl: path + "/other-mobile.json" },
+};

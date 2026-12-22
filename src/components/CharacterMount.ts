@@ -6,7 +6,7 @@ import { armFoldTags, gestureLibrary, internalIntents, palmsTogetherGesture, pub
 import { characterEvents } from "../lib/chat/character-events";
 import { ShinoMotion } from "../lib/chat/shino-motion";
 import { isCuratedHoldTag } from "../lib/chat/tags";
-import { shinoModel, foldHoldTiming } from "./shino-prepared-model";
+import { shinoModel, mobileShinoModel, foldHoldTiming } from "./shino-prepared-model";
 
 const seatedAnimationUrl = "/characters/animations/study-seated.vrma";
 const knownIntents = new Set<Intent>([...publicIntents, ...internalIntents]);
@@ -25,7 +25,12 @@ const avatarMood = (value: Mood): ComponentProps<typeof AvatarStage>["mood"] =>
 type TagDetail = { kind?: string; name?: string; strength?: number; variation?: "gentle" };
 type SpeechDetail = { analyser?: AnalyserNode };
 
-function CharacterView({ slot, pending }: { slot: HTMLElement; pending: Event[] }) {
+function CharacterView({ slot, pending, lowMemory, onMobileFailure }: {
+  slot: HTMLElement;
+  pending: Event[];
+  lowMemory: boolean;
+  onMobileFailure?: () => void;
+}) {
   const [motion, setMotion] = useState(createShinoMotion);
   const audioLevel = useRef(0);
   const analyser = useRef<AnalyserNode | undefined>(undefined);
@@ -33,6 +38,7 @@ function CharacterView({ slot, pending }: { slot: HTMLElement; pending: Event[] 
   const [active, setActive] = useState(
     slot.dataset.mode === "page" || slot.closest("dialog")?.open === true,
   );
+  const [unavailable, setUnavailable] = useState(false);
   const [speaking, setSpeaking] = useState(false);
   const [mood, setMood] = useState<Mood>("neutral");
   const initialEvents = useRef(pending);
@@ -55,7 +61,7 @@ function CharacterView({ slot, pending }: { slot: HTMLElement; pending: Event[] 
     };
     const onOpen = (event: Event) => {
       if ((event as CustomEvent<{ slot?: HTMLElement }>).detail?.slot !== slot) return;
-      if (!loadedOnce.current) slot.dataset.characterState = "loading";
+      if (!loadedOnce.current && !unavailable) slot.dataset.characterState = "loading";
       setActive(true);
     };
     const onClose = () => {
@@ -131,7 +137,7 @@ function CharacterView({ slot, pending }: { slot: HTMLElement; pending: Event[] 
     return () => {
       for (const name of characterEvents) window.removeEventListener(name, handlers[name]);
     };
-  }, [motion, slot]);
+  }, [motion, slot, unavailable]);
 
   useEffect(() => {
     if (!active || !speaking) return;
@@ -155,9 +161,16 @@ function CharacterView({ slot, pending }: { slot: HTMLElement; pending: Event[] 
     return () => cancelAnimationFrame(frame);
   }, [active, speaking]);
 
-  if (!active) return null;
+  if (!active || unavailable) return null;
   const stageProps = {
-    model: shinoModel,
+    model: lowMemory ? mobileShinoModel : shinoModel,
+    lowMemory,
+    onUnavailable: () => {
+      onMobileFailure?.();
+      setUnavailable(true);
+      delete slot.dataset.characterLoaded;
+      slot.dataset.characterState = "unavailable";
+    },
     seatedAnimationUrl,
     createRoom: createStudyRoom,
     motion,
@@ -179,12 +192,12 @@ function CharacterView({ slot, pending }: { slot: HTMLElement; pending: Event[] 
   return createElement("div", { className: "chat-character-renderer" }, createElement(AvatarStage, stageProps));
 }
 
-export function mountCharacter(slot: HTMLElement, pending: Event[]) {
+export function mountCharacter(slot: HTMLElement, pending: Event[], lowMemory: boolean, onMobileFailure?: () => void) {
   if (!("preparedFramesOnly" in AvatarStage) || AvatarStage.preparedFramesOnly !== true) {
     throw new Error("The shared avatar stage does not support certified Shino playback");
   }
   const host = slot.querySelector<HTMLElement>("[data-character-mount]");
   if (!host) throw new Error("The Shino mount element is missing");
   const root = createRoot(host);
-  flushSync(() => root.render(createElement(CharacterView, { slot, pending })));
+  flushSync(() => root.render(createElement(CharacterView, { slot, pending, lowMemory, onMobileFailure })));
 }
