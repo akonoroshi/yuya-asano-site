@@ -113,7 +113,7 @@ export async function tts(req: Request, env: ChatEnv, ctx: ExecutionContext, url
   if (!ttsEnabled(env)) return json(503, "unavailable");
   const raw = await req.text();
   if (raw.length > 2_000) return json(413, "too_long");
-  let body: { lang?: unknown; text?: unknown; exp?: unknown; sig?: unknown; fp?: unknown; stream?: unknown };
+  let body: { lang?: unknown; text?: unknown; exp?: unknown; sig?: unknown; fp?: unknown; stream?: unknown; sampleCount?: unknown };
   try {
     body = JSON.parse(raw);
   } catch {
@@ -149,6 +149,7 @@ export async function tts(req: Request, env: ChatEnv, ctx: ExecutionContext, url
         "Content-Type": "application/json",
         Authorization: `Bearer ${env.TTS_SERVER_TOKEN}`,
         "X-Expect-Fingerprint": fp,
+        ...(stream && body.sampleCount === true && { "X-Audio-Sample-Count": "1" }),
         ...accessHeaders(env),
       },
       body: JSON.stringify({ lang, text }),

@@ -18,7 +18,11 @@ fingerprint or curated recording is changed by this sidecar.
 
 Each response frame starts with an unsigned 32-bit little-endian byte
 count followed by that many bytes of signed 16-bit little-endian mono
-PCM at 24,000 Hz. A zero byte count marks successful completion. An EOF
+PCM at 24,000 Hz. With `X-Audio-Sample-Count: 1`, Japanese streams start
+with one unsigned 32-bit word
+carrying the total PCM sample count with its high bit set. This lets the
+browser estimate a safe lead even if synthesis runs slower than playback.
+A zero byte count marks successful completion. An EOF
 without that marker can occur on a synthesis or transport failure, including
 English input beyond the sidecar's 510-phoneme limit. The base MP3 endpoint
 remains the fallback.

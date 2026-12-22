@@ -131,6 +131,8 @@ class StreamingKokoro:
 
 WAV_HEADER = struct.Struct("<4sI8sIHHIIHH4sI")
 PCM_FRAME_BYTES = SAMPLE_RATE // 10 * 2
+PCM_SAMPLE_COUNT_FLAG = 0x8000_0000
+VOICEVOX_SEGMENT_SECONDS = 1.5
 
 
 async def decode_voicevox_wav(chunks):
@@ -186,8 +188,13 @@ class StreamingVoicevox:
             query = self.voice.configure_query(response.json())
             # Send the whole query once so the accent and intonation context
             # survives VOICEVOX's internal audio segment boundaries.
+            params["segment_length"] = VOICEVOX_SEGMENT_SECONDS
             async with http.stream("POST", "/streaming_synthesis", params=params, json=query) as response:
                 response.raise_for_status()
+                size = int(response.headers["Content-Length"]) - WAV_HEADER.size
+                if size <= 0 or size % 2 or size > SAMPLE_RATE * 90 * 2:
+                    raise ValueError("Invalid VOICEVOX audio duration")
+                yield size // 2
                 async with aclosing(decode_voicevox_wav(response.aiter_bytes())) as pcm:
                     async for payload in pcm:
                         yield payload
@@ -251,7 +258,7 @@ class SpeechStreamResponse(StreamingResponse):
                 self.engine.waiting -= 1
 
 
-def pcm_stream(lang, text, engine):
+def pcm_stream(lang, text, engine, *, include_sample_count=False):
     engine.waiting += 1
 
     async def frames():
@@ -260,12 +267,20 @@ def pcm_stream(lang, text, engine):
         try:
             async with engine.lock:
                 chunks = engine.pcm_chunks(text.strip())
+                expected_samples = None
                 try:
                     async for pcm in chunks:
+                        if isinstance(pcm, int):
+                            expected_samples = pcm
+                            if include_sample_count:
+                                yield struct.pack("<I", PCM_SAMPLE_COUNT_FLAG | pcm)
+                            continue
                         for offset in range(0, len(pcm), PCM_FRAME_BYTES):
                             payload = pcm[offset:offset + PCM_FRAME_BYTES]
                             byte_count += len(payload)
                             yield struct.pack("<I", len(payload)) + payload
+                    if expected_samples is not None and byte_count != expected_samples * 2:
+                        raise ValueError("VOICEVOX sample count changed")
                 finally:
                     with CancelScope(shield=True):
                         await chunks.aclose()
@@ -311,4 +326,4 @@ async def speech_stream(req: Request):
         raise HTTPException(409, "voice changed")
     if engine.waiting >= MAX_WAITING:
         raise HTTPException(503, "busy")
-    return pcm_stream(lang, text, engine)
+    return pcm_stream(lang, text, engine, include_sample_count=req.headers.get("x-audio-sample-count") == "1")

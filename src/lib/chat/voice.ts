@@ -260,7 +260,7 @@ export class VoicePlayer {
       const res = await fetch("/api/tts", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ lang: this.lang, text, exp, sig, fp: m.fingerprint, ...(stream && { stream }) }),
+        body: JSON.stringify({ lang: this.lang, text, exp, sig, fp: m.fingerprint, ...(stream && { stream, sampleCount: true }) }),
         signal,
       });
       if (res.status === 409 && stream) throw new Error("streaming voice unavailable");
@@ -362,7 +362,7 @@ export class VoicePlayer {
             emit("character:speech-start", { analyser: this.analyser });
           }
           // The total is only known at the end of a progressive sentence.
-          const seconds = stream.complete ? stream.duration : Math.max(stream.duration, text.length / 15);
+          const seconds = stream.plannedDuration ?? (stream.complete ? stream.duration : Math.max(stream.duration, text.length / 15));
           emit("voice:unit", { text, ms: seconds * 1000 });
           console.debug(`[voice] PCM playback start ${text.length} chars, ${Math.round(stream.duration * 1000)} ms buffered, ${early ? "progressive" : "fully buffered"}`);
         }

@@ -49,3 +49,31 @@ test("a real-time stream can start with lead while more of the sentence is still
   output.close();
   assert.equal(await pcm.finished, true);
 });
+
+test("a slower stream with a known duration waits for a lead that covers the remaining synthesis", async (t) => {
+  let now = 100;
+  t.mock.method(performance, "now", () => now);
+  let output!: ReadableStreamDefaultController<Uint8Array>;
+  const pcm = new PcmSpeech(new ReadableStream({ start: (controller) => { output = controller; } }));
+  const metadata = new Uint8Array(4);
+  new DataView(metadata.buffer).setUint32(0, 0x8000_0000 + 120_000, true);
+  output.enqueue(metadata);
+  let ready = false;
+  const readiness = pcm.ready().then((result) => { ready = result; });
+  const chunk = frame(new Array<number>(24_000).fill(123));
+  for (let i = 0; i < 3; i++) {
+    output.enqueue(chunk);
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    assert.equal(ready, false);
+    now += 2000;
+  }
+  output.enqueue(chunk);
+  await readiness;
+  assert.equal(pcm.plannedDuration, 5);
+  assert.equal(pcm.duration, 4);
+  assert.equal(pcm.complete, false);
+  output.enqueue(chunk);
+  output.enqueue(frame([]));
+  output.close();
+  assert.equal(await pcm.finished, true);
+});

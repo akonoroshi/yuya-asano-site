@@ -1,5 +1,6 @@
 /** Stream frames are a little-endian uint32 byte count and mono 24 kHz PCM16. A zero ends synthesis. */
 export const PCM_SAMPLE_RATE = 24_000;
+const SAMPLE_COUNT_FLAG = 0x8000_0000;
 const MAX_FRAME_BYTES = PCM_SAMPLE_RATE * 2;
 const MAX_SAMPLES = PCM_SAMPLE_RATE * 90;
 const MIN_LEAD_SECONDS = 2;
@@ -11,6 +12,7 @@ export class PcmSpeech {
   private waiters = new Set<() => void>();
   private state: "reading" | "complete" | "failed" = "reading";
   private samples = 0;
+  private expectedSamples: number | null = null;
   private firstFrameAt = 0;
   private lastFrameAt = 0;
   private longestArrivalGap = 0;
@@ -24,6 +26,10 @@ export class PcmSpeech {
     return this.samples / PCM_SAMPLE_RATE;
   }
 
+  get plannedDuration() {
+    return this.expectedSamples === null ? null : this.expectedSamples / PCM_SAMPLE_RATE;
+  }
+
   get complete() {
     return this.state === "complete";
   }
@@ -31,14 +37,26 @@ export class PcmSpeech {
   async ready(): Promise<boolean> {
     while (this.state === "reading") {
       const observedMs = this.lastFrameAt - this.firstFrameAt;
-      // Start early once the stream has built a substantial lead at near-playback speed.
-      // Keep enough lead for multiple slow chunks. Slow streams buffer the full sentence.
-      if (observedMs >= MIN_OBSERVATION_MS &&
-        this.duration >= Math.max(MIN_LEAD_SECONDS, 3 * this.longestArrivalGap / 1000) &&
-        this.duration >= 1.12 * observedMs / 1000) return true;
+      if (observedMs >= MIN_OBSERVATION_MS && this.hasPlaybackLead(observedMs / 1000)) return true;
       await this.changed();
     }
     return this.complete;
+  }
+
+  private hasPlaybackLead(observedSeconds: number): boolean {
+    const gap = this.longestArrivalGap / 1000;
+    const buffered = this.duration;
+    const planned = this.plannedDuration;
+    if (planned === null) {
+      // Without a known total, wait for a substantial lead at near-playback speed.
+      return buffered >= Math.max(MIN_LEAD_SECONDS, 3 * gap, 1.12 * observedSeconds);
+    }
+    // A continuous sentence can start even when synthesis is slower than playback,
+    // provided the buffer can cover both the next chunk and the projected deficit.
+    const synthesisPace = 1.12 * (observedSeconds + gap) / buffered;
+    const remaining = planned - buffered;
+    const deficit = remaining * Math.max(0, synthesisPace - 1);
+    return buffered >= Math.max(MIN_LEAD_SECONDS, gap + 0.75, deficit + 0.75);
   }
 
   async take(): Promise<Float32Array[] | null> {
@@ -71,12 +89,24 @@ export class PcmSpeech {
         const view = new DataView(bytes.buffer);
         while (bytes.length - offset >= 4) {
           const size = view.getUint32(offset, true);
+          if (size >= SAMPLE_COUNT_FLAG) {
+            const count = size - SAMPLE_COUNT_FLAG;
+            if (!count || count > MAX_SAMPLES || this.samples || this.expectedSamples !== null) {
+              throw new Error("invalid PCM sample count");
+            }
+            this.expectedSamples = count;
+            offset += 4;
+            continue;
+          }
           if (!size) {
-            if (!this.samples || bytes.length !== offset + 4) throw new Error("invalid PCM terminator");
+            if (!this.samples || bytes.length !== offset + 4 ||
+              (this.expectedSamples !== null && this.samples !== this.expectedSamples)) {
+              throw new Error("invalid PCM terminator");
+            }
             this.state = "complete";
             return true;
           }
-          if (size > MAX_FRAME_BYTES || size % 2 || this.samples + size / 2 > MAX_SAMPLES) {
+          if (size > MAX_FRAME_BYTES || size % 2 || this.samples + size / 2 > (this.expectedSamples ?? MAX_SAMPLES)) {
             throw new Error("invalid PCM frame length");
           }
           if (bytes.length - offset - 4 < size) break;
