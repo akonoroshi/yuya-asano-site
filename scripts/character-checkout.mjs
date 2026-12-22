@@ -36,15 +36,18 @@ export function enableShinoHighResolution(source) {
         let shinoHighResolutionRejected = false;`)
     .replace(drawingBufferSize, `let highResolutionApplied = false;
         const deviceMemory = Reflect.get(navigator, 'deviceMemory');
-        if (shinoFirstFrameRendered && !shinoHighResolutionRejected && window.devicePixelRatio >= 3
-          && !(typeof deviceMemory === 'number' && deviceMemory < 4) && width * height * 9 <= 3_000_000) {
+        const preferredRatio = Math.min(window.devicePixelRatio, typeof deviceMemory === 'number' && deviceMemory < 4 ? 2 : 3);
+        if (shinoFirstFrameRendered && !shinoHighResolutionRejected && preferredRatio > startupPixelRatio) {
           const gl = renderer.getContext();
           if (!gl.isContextLost()) {
             const [maxWidth, maxHeight] = gl.getParameter(gl.MAX_VIEWPORT_DIMS);
             const maxBufferSide = gl.getParameter(gl.MAX_RENDERBUFFER_SIZE);
-            if (width * 3 <= Math.min(maxWidth, maxBufferSide) && height * 3 <= Math.min(maxHeight, maxBufferSide)) {
-              renderer.setDrawingBufferSize(width, height, 3);
-              highResolutionApplied = gl.drawingBufferWidth === width * 3 && gl.drawingBufferHeight === height * 3;
+            const pixelRatio = Math.min(preferredRatio, Math.sqrt(3_000_000 / (width * height)),
+              Math.min(maxWidth, maxBufferSide) / width, Math.min(maxHeight, maxBufferSide) / height);
+            if (pixelRatio > startupPixelRatio) {
+              renderer.setDrawingBufferSize(width, height, pixelRatio);
+              highResolutionApplied = gl.drawingBufferWidth === Math.floor(width * pixelRatio)
+                && gl.drawingBufferHeight === Math.floor(height * pixelRatio);
               shinoHighResolutionRejected = !highResolutionApplied;
             }
           }
@@ -53,7 +56,7 @@ export function enableShinoHighResolution(source) {
     .replace(renderedFrame, `$&
         if (!shinoFirstFrameRendered && activeVrm?.scene.visible) {
           shinoFirstFrameRendered = true;
-          if (window.devicePixelRatio >= 3) requestAnimationFrame(() => { if (!disposed) sizeRenderer(); });
+          if (window.devicePixelRatio > startupPixelRatio) requestAnimationFrame(() => { if (!disposed) sizeRenderer(); });
         }`);
 }
 
