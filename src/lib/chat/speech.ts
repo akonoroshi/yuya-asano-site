@@ -122,7 +122,7 @@ const trimmedEnd = (text: string) => text.replace(/\s+$/, "").length;
 export function speechUnits(lang: Lang, text: string, sentenceSpeech = false): string[] {
   const spoken = speechText(lang, text);
   if (!spoken) return [];
-  const sentences = lang === "ja" ? splitJa(spoken) : splitEn(spoken, sentenceSpeech);
+  const sentences = lang === "ja" ? splitJa(spoken, sentenceSpeech) : splitEn(spoken, sentenceSpeech);
   return (sentenceSpeech ? sentences : sentences.flatMap((sentence) => cutLong(lang, sentence, MAX_UNIT[lang])))
     .filter((unit) => /[\p{L}\p{N}]/u.test(unit));
 }
@@ -156,13 +156,33 @@ function notSentenceEnd(piece: string): boolean {
   return ABBREV.has(word.toLowerCase()) || /^[A-Z]$/.test(word);
 }
 
-/** Japanese: after 。！？!? (and any closing brackets). */
-function splitJa(s: string): string[] {
+const JA_QUOTE_PAIRS: Record<string, string> = {
+  "「": "」", "『": "』", "（": "）", "(": ")", "【": "】", "〔": "〕", "［": "］", "[": "]",
+  "“": "”", '"': '"',
+};
+
+/** Live Japanese speech keeps quoted material inside its enclosing sentence. */
+function splitJa(s: string, sentenceSpeech: boolean): string[] {
   const out: string[] = [];
-  const re = /[。！？!?]+[」』）)】"”]*/g;
+  const re = sentenceSpeech ? /[。！？!?]+[」』）)】"”\]］〕]*/g : /[。！？!?]+[」』）)】"”]*/g;
+  const closing: string[] = [];
   let start = 0;
+  let scanned = 0;
+  const scan = (until: number) => {
+    for (; scanned < until; scanned++) {
+      const c = s[scanned];
+      if (closing.at(-1) === c) closing.pop();
+      else if (JA_QUOTE_PAIRS[c]) closing.push(JA_QUOTE_PAIRS[c]);
+    }
+  };
   for (const m of s.matchAll(re)) {
     const end = m.index! + m[0].length;
+    if (sentenceSpeech) {
+      scan(m.index!);
+      const inside = closing.length > 0;
+      scan(end);
+      if (inside) continue;
+    }
     out.push(s.slice(start, end).trim());
     start = end;
   }

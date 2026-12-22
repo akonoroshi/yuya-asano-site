@@ -44,6 +44,21 @@ test("Japanese splits after 。！？ and keeps closing brackets with their sent
   assert.deepEqual(speechUnits("ja", "「はい。」です！浅野の研究ですか？ええ…そうです。"), ["「はい。」", "です！", "浅野の研究ですか？", "ええ…そうです。"]);
 });
 
+test("dev Japanese speech keeps punctuation in nested quotations inside its sentence", async () => {
+  const first = "生徒はエマに「バッテリーを使います。『どのくらい？』と考えました」と教えました。";
+  const second = "これが研究の一例です。";
+  const text = first + second;
+  assert.deepEqual(speechUnits("ja", text, true), [first, second]);
+  assert.deepEqual(spokenSpans("ja", text, true).map(({ unit }) => unit), [first, second]);
+
+  const { env } = mockEnv(() => new Response("x"));
+  const speech = new SayStream(env, "ja", true);
+  const split = first.indexOf("。") + 1;
+  assert.deepEqual(await speech.push(text.slice(0, split) + "『"), []);
+  const events = [...await speech.push(text.slice(split + 1)), ...await speech.flush()];
+  assert.deepEqual(events.map((event) => event.type === "say" && event.text), [first, second]);
+});
+
 test("very long sentences are cut at a comma, and no unit is too long", () => {
   for (const lang of ["en", "ja"] as const) {
     for (const e of faq) {
