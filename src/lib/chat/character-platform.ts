@@ -7,28 +7,58 @@ export function isAppleMobile({ userAgent, platform, maxTouchPoints }: Character
     || (platform === "MacIntel" && maxTouchPoints > 1);
 }
 
-const mobileRendererKey = "shino-mobile-renderer-active-v1";
-
-/** A WebKit process termination can reload the page without dispatching pagehide. */
 type TabStorage = Pick<Storage, "getItem" | "setItem" | "removeItem">;
 
-export function beginMobileCharacterSession(getStorage: () => TabStorage, lifecycle: EventTarget) {
-  let storage: TabStorage;
+type MobileCharacterSession = {
+  failed: () => void;
+  finish: () => void;
+};
+
+/** A WebKit process termination can reload the page without dispatching pagehide. */
+export function beginMobileCharacterSession(
+  getStorage: () => TabStorage,
+  lifecycle: EventTarget,
+  { revision, retry = false }: { revision: string; retry?: boolean },
+): MobileCharacterSession | undefined {
+  // A failed older renderer must not lock out newer certified assets in the same tab.
+  const key = "shino-mobile-renderer-active-v2:" + revision;
   let token: string;
+  let storage: TabStorage;
   try {
     storage = getStorage();
     token = crypto.randomUUID();
-    if (storage.getItem(mobileRendererKey)) return undefined;
-    storage.setItem(mobileRendererKey, token);
+    if (!retry && storage.getItem(key)) return undefined;
+    storage.setItem(key, token);
   } catch {
-    return undefined;
+    // In a tab that blocks storage, only an explicit tap may start WebGL.
+    // An automatic reload will still be unable to start it.
+    return retry ? { failed() {}, finish() {} } : undefined;
   }
+
   let failed = false;
-  lifecycle.addEventListener("pagehide", () => {
-    if (!failed && storage.getItem(mobileRendererKey) === token) storage.removeItem(mobileRendererKey);
-  });
-  lifecycle.addEventListener("pageshow", (event) => {
-    if ((event as PageTransitionEvent).persisted && !storage.getItem(mobileRendererKey)) storage.setItem(mobileRendererKey, token);
-  });
-  return () => { failed = true; };
+  const release = () => {
+    try {
+      if (!failed && storage.getItem(key) === token) storage.removeItem(key);
+    } catch {
+      // Storage may become unavailable during navigation.
+    }
+  };
+  const resume = (event: Event) => {
+    if (!(event as PageTransitionEvent).persisted) return;
+    try {
+      if (!storage.getItem(key)) storage.setItem(key, token);
+    } catch {
+      // A later automatic load will show the portrait if storage is unavailable.
+    }
+  };
+  lifecycle.addEventListener("pagehide", release);
+  lifecycle.addEventListener("pageshow", resume);
+  return {
+    failed() { failed = true; },
+    finish() {
+      release();
+      lifecycle.removeEventListener("pagehide", release);
+      lifecycle.removeEventListener("pageshow", resume);
+    },
+  };
 }

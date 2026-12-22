@@ -40,21 +40,53 @@ function tabStorage() {
   };
 }
 
+const revision = "checked-mobile-assets";
+
 test("an interrupted WebKit render falls back after an automatic reload", () => {
   const storage = tabStorage();
   const firstPage = new EventTarget();
-  assert.equal(typeof beginMobileCharacterSession(() => storage, firstPage), "function");
-  assert.equal(beginMobileCharacterSession(() => storage, new EventTarget()), undefined);
+  assert.equal(typeof beginMobileCharacterSession(() => storage, firstPage, { revision })?.failed, "function");
+  assert.equal(beginMobileCharacterSession(() => storage, new EventTarget(), { revision }), undefined);
   firstPage.dispatchEvent(new Event("pagehide"));
-  assert.equal(typeof beginMobileCharacterSession(() => storage, new EventTarget()), "function");
+  assert.equal(typeof beginMobileCharacterSession(() => storage, new EventTarget(), { revision })?.failed, "function");
 });
 
 test("an explicit WebGL failure keeps the fallback for this tab", () => {
   const storage = tabStorage();
   const page = new EventTarget();
-  const fail = beginMobileCharacterSession(() => storage, page);
-  assert.ok(fail);
-  fail();
+  const session = beginMobileCharacterSession(() => storage, page, { revision });
+  assert.ok(session);
+  session.failed();
   page.dispatchEvent(new Event("pagehide"));
-  assert.equal(beginMobileCharacterSession(() => storage, new EventTarget()), undefined);
+  assert.equal(beginMobileCharacterSession(() => storage, new EventTarget(), { revision }), undefined);
+});
+
+test("a previous release does not block new mobile assets in the same tab", () => {
+  const storage = tabStorage();
+  storage.setItem("shino-mobile-renderer-active-v1", "old-crash");
+  const previous = beginMobileCharacterSession(() => storage, new EventTarget(), { revision: "previous-assets" });
+  assert.ok(previous);
+  previous.failed();
+  assert.ok(beginMobileCharacterSession(() => storage, new EventTarget(), { revision }));
+});
+
+test("an explicit retry replaces a failed attempt while preserving automatic crash recovery", () => {
+  const storage = tabStorage();
+  const first = beginMobileCharacterSession(() => storage, new EventTarget(), { revision });
+  assert.ok(first);
+  first.failed();
+  first.finish();
+  assert.equal(beginMobileCharacterSession(() => storage, new EventTarget(), { revision }), undefined);
+
+  const retry = beginMobileCharacterSession(() => storage, new EventTarget(), { revision, retry: true });
+  assert.ok(retry);
+  assert.equal(beginMobileCharacterSession(() => storage, new EventTarget(), { revision }), undefined);
+  retry.finish();
+  assert.ok(beginMobileCharacterSession(() => storage, new EventTarget(), { revision }));
+});
+
+test("blocked storage allows only an explicit retry", () => {
+  const unavailable = () => { throw new Error("Storage unavailable"); };
+  assert.equal(beginMobileCharacterSession(unavailable, new EventTarget(), { revision }), undefined);
+  assert.ok(beginMobileCharacterSession(unavailable, new EventTarget(), { revision, retry: true }));
 });

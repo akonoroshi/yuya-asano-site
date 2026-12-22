@@ -3,10 +3,11 @@ import { flushSync } from "react-dom";
 import { createRoot } from "react-dom/client";
 import { AvatarStage, createStudyRoom } from "@tonari/characters/react";
 import { armFoldTags, gestureLibrary, internalIntents, palmsTogetherGesture, publicIntents, type Intent, type Mood } from "@tonari/characters/gestures";
+import { mobileProofs, mobileStartup } from "../lib/chat/character-release";
 import { characterEvents } from "../lib/chat/character-events";
 import { ShinoMotion } from "../lib/chat/shino-motion";
 import { isCuratedHoldTag } from "../lib/chat/tags";
-import { shinoModel, mobileShinoModel, mobileProofs, mobileStartup, foldHoldTiming } from "./shino-prepared-model";
+import { shinoModel, mobileShinoModel, foldHoldTiming } from "./shino-prepared-model";
 
 const seatedAnimationUrl = "/characters/animations/study-seated.vrma";
 const knownIntents = new Set<Intent>([...publicIntents, ...internalIntents]);
@@ -62,7 +63,8 @@ function CharacterView({ slot, pending, lowMemory, onMobileFailure }: {
     };
     const onOpen = (event: Event) => {
       if ((event as CustomEvent<{ slot?: HTMLElement }>).detail?.slot !== slot) return;
-      if (!loadedOnce.current && !unavailable) slot.dataset.characterState = "loading";
+      if (unavailable) slot.dataset.characterState = "unavailable";
+      else if (!loadedOnce.current) slot.dataset.characterState = "loading";
       setActive(true);
     };
     const onClose = () => {
@@ -203,4 +205,5 @@ export function mountCharacter(slot: HTMLElement, pending: Event[], lowMemory: b
   if (!host) throw new Error("The Shino mount element is missing");
   const root = createRoot(host);
   flushSync(() => root.render(createElement(CharacterView, { slot, pending, lowMemory, onMobileFailure })));
+  return () => root.unmount();
 }

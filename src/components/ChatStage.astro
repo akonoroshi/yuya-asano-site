@@ -35,6 +35,7 @@ const page = mode === "page";
       {t("chatCharacterLoading")}
     </span>
     <span class="chat-character-unavailable">{t("chatCharacterUnavailable")}</span>
+    <button class="chat-character-retry" type="button" data-character-retry>{t("chatCharacterRetry")}</button>
   </div>
 
   <div class="chat-stage-ui">
@@ -94,34 +95,46 @@ const page = mode === "page";
 <script>
   import { characterEvents } from "../lib/chat/character-events";
   import { beginMobileCharacterSession, isAppleMobile } from "../lib/chat/character-platform";
+  import { mobileCharacterRevision } from "../lib/chat/character-release";
 
   declare const __SHINO_CERTIFIED_PLAYBACK__: boolean;
   declare const __SHINO_WEBSITE_MOTION__: boolean;
 
   if (__SHINO_CERTIFIED_PLAYBACK__) document.querySelectorAll<HTMLElement>("[data-character-slot]").forEach((slot) => {
     const lowMemory = isAppleMobile(navigator);
-    const load = async () => {
-      const onMobileFailure = lowMemory && __SHINO_WEBSITE_MOTION__
-        ? beginMobileCharacterSession(() => window.sessionStorage, window) : undefined;
-      if (lowMemory && !onMobileFailure) {
+    const mobileRelease = lowMemory && __SHINO_WEBSITE_MOTION__;
+    const retryButton = slot.nextElementSibling?.querySelector<HTMLButtonElement>("[data-character-retry]");
+    let session: ReturnType<typeof beginMobileCharacterSession>;
+    let unmount: (() => void) | undefined;
+    if (mobileRelease) slot.dataset.characterCanRetry = "";
+    const load = async (retry = false) => {
+      if (slot.dataset.characterState === "loading") return;
+      session?.finish();
+      session = mobileRelease
+        ? beginMobileCharacterSession(() => window.sessionStorage, window, { revision: mobileCharacterRevision, retry })
+        : undefined;
+      if (lowMemory && !session) {
         slot.dataset.characterState = "portrait";
         return;
       }
+      unmount?.();
+      unmount = undefined;
       slot.dataset.characterState = "loading";
       const pending: Event[] = [];
       const capture = (event: Event) => pending.push(event);
       for (const name of characterEvents) window.addEventListener(name, capture);
       try {
         const { mountCharacter } = await import("./CharacterMount");
-        mountCharacter(slot, pending, lowMemory, onMobileFailure);
+        unmount = mountCharacter(slot, pending, lowMemory, session?.failed);
       } catch (error) {
-        onMobileFailure?.();
+        session?.failed();
         slot.dataset.characterState = "unavailable";
         console.warn("Unable to start the character renderer", error);
       } finally {
         for (const name of characterEvents) window.removeEventListener(name, capture);
       }
     };
+    retryButton?.addEventListener("click", () => { void load(true); });
     if (slot.dataset.mode === "page" || slot.closest("dialog")?.open) {
       void load();
     } else {
@@ -182,7 +195,8 @@ const page = mode === "page";
     padding-inline: 16px;
     pointer-events: none;
   }
-  .chat-character-status > span {
+  .chat-character-status > span,
+  .chat-character-retry {
     display: none;
     align-items: center;
     gap: 8px;
@@ -198,6 +212,13 @@ const page = mode === "page";
   .chat-stage-character[data-character-state="unavailable"] + .chat-character-status .chat-character-unavailable {
     display: inline-flex;
   }
+  .chat-stage-character[data-character-can-retry][data-character-state="portrait"] + .chat-character-status .chat-character-retry,
+  .chat-stage-character[data-character-can-retry][data-character-state="unavailable"] + .chat-character-status .chat-character-retry {
+    display: inline-flex;
+    pointer-events: auto;
+    cursor: pointer;
+    margin-block-start: 8px;
+  }
   .chat-character-spinner {
     flex: none;
     width: 14px;
@@ -211,7 +232,14 @@ const page = mode === "page";
     to { transform: rotate(1turn); }
   }
   @media (prefers-reduced-motion: reduce) {
-    .chat-character-spinner { animation: none; }
+    .chat-stage-character[data-character-can-retry][data-character-state="portrait"] + .chat-character-status .chat-character-retry,
+  .chat-stage-character[data-character-can-retry][data-character-state="unavailable"] + .chat-character-status .chat-character-retry {
+    display: inline-flex;
+    pointer-events: auto;
+    cursor: pointer;
+    margin-block-start: 8px;
+  }
+  .chat-character-spinner { animation: none; }
   }
   .chat-stage-character canvas {
     display: block;

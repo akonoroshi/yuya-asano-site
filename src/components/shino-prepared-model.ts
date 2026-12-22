@@ -1,7 +1,6 @@
 import { createBundledModels } from "@tonari/characters/models";
 
 declare const __SHINO_WEBSITE_MOTION__: boolean;
-declare const __SHINO_MOBILE_PROOFS__: Readonly<Record<string, { manifestHash: string; sceneHash: string }>>;
 
 const base = createBundledModels("/characters/avatars").find(({ id }) => id === "shino")!;
 const path = "/characters/shino-website";
@@ -30,8 +29,3 @@ export const mobileShinoModel = {
   cupPlacementGesturesUrl: path + "/fold-mobile.json",
   originalPreparedVariant: { modelUrl: base.modelUrl, gesturesUrl: path + "/other-mobile.json" },
 };
-
-const startupUrl = path + "/startup-mobile.json";
-export const mobileProofs = __SHINO_MOBILE_PROOFS__;
-export const mobileStartup = mobileProofs[startupUrl]
-  ? { url: startupUrl, gestureIds: ["greet_v1", "ack_v1"] } : undefined;
