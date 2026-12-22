@@ -109,9 +109,9 @@ const voiceCredit = lang === "ja" ? voices.ja.credit : "";
 <script>
   import { canRecognizeLocally, Listener, speechSupported, type ListenError } from "../lib/chat/asr.ts";
   import { ConversationListener } from "../lib/chat/conversation.ts";
-  import { ChatController, type ChatStrings, type Chip, type ReplyView } from "../lib/chat/controller.ts";
+  import { ChatController, type ChatStrings, type ReplyView } from "../lib/chat/controller.ts";
   import { PlaybackEcho } from "../lib/chat/playback-echo.ts";
-  import { parseConfirm, prependToAlternatives } from "../lib/chat/turn.ts";
+  import { prependToAlternatives } from "../lib/chat/turn.ts";
   import { VoicePlayer } from "../lib/chat/voice.ts";
   import type { Lang, Link } from "../lib/chat/types.ts";
 
@@ -157,7 +157,6 @@ const voiceCredit = lang === "ja" ? voices.ja.credit : "";
     const choice = $<HTMLElement>("[data-voice-choice]");
     const micMore = $<HTMLButtonElement>("[data-mic-more]");
     const hear = $<HTMLElement>("[data-hear]");
-    let currentChips: Chip[] = []; // so "Did you mean …?" can be answered out loud
     let lastAsked = ""; // the "You asked" line, restored after live speech is shown there
     let afterIdle: (() => void) | null = null; // runs when the controller stops being busy
 
@@ -315,7 +314,6 @@ const voiceCredit = lang === "ja" ? voices.ja.credit : "";
           };
         },
         setChips(list) {
-          currentChips = list;
           chips.replaceChildren(
             ...list.map((c) => {
               const b = el("button", c.kind === "confirm" ? "chat-chip chat-chip--confirm" : "chat-chip", c.label);
@@ -640,20 +638,13 @@ const voiceCredit = lang === "ja" ? voices.ja.credit : "";
         player.autoEnable();
         const listener = new ConversationListener(lang, phrases, {
           onInterim: showLive,
+          isAwaitingConfirmation: () => controller.isAwaitingConfirmation(),
           onUserTalking() {
             // The visitor kept talking after a turn was sent: take it back if it isn't answered yet.
             const q = controller.retractPending();
             if (q) prefix = q;
           },
           onTurn(alternatives) {
-            // "Did you mean …?" answered out loud: "yes", "no", "something else".
-            const confirm = currentChips.filter((c) => c.role);
-            if (!prefix && confirm.length && !controller.isBusy()) {
-              for (const a of alternatives) {
-                const chip = confirm.find((c) => c.role === parseConfirm(a, lang));
-                if (chip) return chip.onPick();
-              }
-            }
             const merged = prefix ? prependToAlternatives(prefix, alternatives, lang) : alternatives;
             prefix = null;
             submitVoice(merged);

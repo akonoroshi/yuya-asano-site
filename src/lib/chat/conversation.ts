@@ -21,6 +21,7 @@ import {
   isHesitation,
   levelDb,
   ListeningNods,
+  parseConfirm,
   TURN_CONFIG,
   VadTracker,
 } from "./turn.ts";
@@ -41,6 +42,8 @@ export interface ConversationHandlers {
   onTurn(alternatives: string[]): void;
   /** A turn that turned out to be nothing (noise, "um", "mm-hmm" over Shino). */
   onTurnDropped(): void;
+  /** Short replies like "yes" count as answers while a confirmation is pending. */
+  isAwaitingConfirmation?(): boolean;
   onStop(reason: StopReason): void;
 }
 
@@ -408,7 +411,10 @@ export class ConversationListener {
     this.resetTurn();
     this.h.onInterim("");
     const top = alternatives[0] ?? "";
-    if (!top || isHesitation(top, this.lang) || (overShino && isBackchannel(top, this.lang))) {
+    const shortReply = isHesitation(top, this.lang) || (overShino && isBackchannel(top, this.lang));
+    const confirmation = shortReply && this.h.isAwaitingConfirmation?.()
+      && alternatives.some((text) => parseConfirm(text, this.lang) !== null);
+    if (!top || (shortReply && !confirmation)) {
       this.h.onTurnDropped();
       return;
     }

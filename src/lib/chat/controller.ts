@@ -10,7 +10,7 @@ import { ChatApiError, streamChat } from "./api.ts";
 import { parseTags, stripTags, TagStream, type Tag } from "./tags.ts";
 import { routeContain, routeFuzzy, type RouteInput } from "./route.ts";
 import { CaptionPacer } from "./pacer.ts";
-import { isSomethingElse } from "./turn.ts";
+import { isSomethingElse, parseConfirm, type ConfirmRole } from "./turn.ts";
 import type { WorkerRequest, WorkerResponse } from "./phoneme.worker.ts";
 import type { ApiErrorCode, ChatContext, ChatMessage, Lang, Link, RouteResult } from "./types.ts";
 
@@ -29,7 +29,7 @@ export interface Chip {
   /** "confirm" chips answer a "Did you mean …?" question. */
   kind: "suggest" | "confirm";
   /** What a confirm chip means, so it can also be answered out loud ("yes", "no", "something else"). */
-  role?: "yes" | "as-said" | "else";
+  role?: ConfirmRole;
 }
 
 export interface ChatView {
@@ -128,6 +128,7 @@ export class ChatController {
   private log: LogEntry[] = [];
   private chipState: ChipState = { kind: "start" };
   private busy = false;
+  private confirmation: Chip[] | null = null;
   private worker: Worker | null = null;
   private workerReady: Promise<boolean> | null = null;
   private pending = new Map<number, (r: RouteResult) => void>();
@@ -269,12 +270,22 @@ export class ChatController {
     return this.busy;
   }
 
+  isAwaitingConfirmation() {
+    return this.confirmation !== null;
+  }
+
   async ask(text: string, opts: AskOptions): Promise<void> {
     const ctx = this.ctx;
     if (!ctx || this.busy || !text.trim()) return;
-    // Conversation commands use the chip's local reply and reset, including queued turns.
-    if (opts.source === "voice" && opts.handsFree && isSomethingElse(text, this.lang)) {
-      return this.backToStart();
+    if (opts.source === "voice" && opts.handsFree) {
+      if (this.confirmation) {
+        for (const alternative of opts.alternatives) {
+          const role = parseConfirm(alternative, this.lang);
+          const chip = this.confirmation.find((choice) => choice.role === role);
+          if (chip) return chip.onPick();
+        }
+      }
+      if (isSomethingElse(text, this.lang)) return this.backToStart();
     }
     this.logQuestion(text);
 
@@ -515,20 +526,24 @@ export class ChatController {
     const ans = this.ctx?.answers[id];
     if (!ans) return this.askLlm(userText);
     this.setBusy(true);
+    const choices: Chip[] = [
+      { label: this.strings.yes, kind: "confirm", role: "yes", onPick: () => this.answerFaq(id, ans.canonical) },
+      { label: this.strings.askAsSaid, kind: "confirm", role: "as-said", onPick: () => this.askLlm(userText) },
+      { ...this.somethingElseChip(), role: "else" },
+    ];
+    // Listen for a spoken choice during playback, before the buttons are shown.
+    this.confirmation = choices;
     this.view.setChips([]);
     const r = this.view.startReply();
-    const prompt = await this.reveal(r, this.vary("didYouMean", this.strings.didYouMean).replace("{q}", ans.canonical.replace(/[?？]$/, "")));
+    const template = this.vary("didYouMean", this.strings.didYouMean);
+    const prompt = await this.reveal(r, template.replace("{q}", ans.canonical.replace(/[?？]$/, "")));
     r.finish();
     this.log.push({ role: "assistant", text: prompt });
     this.setBusy(false);
     // If the visitor leaves before answering, the next page offers only "Something else".
     this.chipState = { kind: "only-else" };
     this.save();
-    this.view.setChips([
-      { label: this.strings.yes, kind: "confirm", role: "yes", onPick: () => this.answerFaq(id, ans.canonical) },
-      { label: this.strings.askAsSaid, kind: "confirm", role: "as-said", onPick: () => this.askLlm(userText) },
-      { ...this.somethingElseChip(), role: "else" },
-    ]);
+    this.view.setChips(choices);
   }
 
   private async askLlm(text: string, handsFree = false) {
@@ -663,6 +678,7 @@ export class ChatController {
   }
 
   private setBusy(b: boolean) {
+    if (b) this.confirmation = null;
     this.busy = b;
     this.view.setBusy(b);
   }

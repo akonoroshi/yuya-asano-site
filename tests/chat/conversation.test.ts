@@ -152,6 +152,39 @@ test("an immediate follow-up uses mic timing while late playback text is still f
   assert.deepEqual(submitted, [["What about his teaching?"]], "count silence from the mic, even when words arrived late");
 });
 
+test("a short confirmation reaches the chat even if it starts over the spoken prompt", async (t) => {
+  const advance = useClock(t);
+  const submitted: string[][] = [];
+  let awaitingConfirmation = false;
+  const playback = new PlaybackEcho("en");
+  const listener = new ConversationListener("en", [], {
+    onInterim() {}, onUserTalking() {}, onStop() {}, onTurnDropped() {},
+    onTurn: (alternatives) => submitted.push(alternatives),
+    isAwaitingConfirmation: () => awaitingConfirmation,
+  }, playback);
+  t.after(() => listener.stop());
+  micLevel = 0;
+  await listener.start();
+  listener.setSpeaking(true, true);
+  playback.start("Did you mean the speech recognition project?", 3000, performance.now());
+
+  const backchannel = result("Yeah.", true);
+  Recognizer.current.onresult?.({ resultIndex: 0, results: [backchannel] });
+  advance(800);
+  assert.deepEqual(submitted, []);
+
+  awaitingConfirmation = true;
+  const echo = result("Did you mean the speech recognition project?", true);
+  Recognizer.current.onresult?.({ resultIndex: 1, results: [backchannel, echo] });
+  advance(800);
+  assert.deepEqual(submitted, []);
+
+  Recognizer.current.onresult?.({ resultIndex: 2, results: [backchannel, echo, result("Yeah.", true)] });
+  advance(800);
+  assert.deepEqual(submitted, [["Yeah."]]);
+  assert.ok(listener.isActive);
+});
+
 for (const finalizeEarly of [false, true]) {
   test(`a late revision submits once when ${finalizeEarly ? "the result finalizes" : "the words stabilize"}`, async (t) => {
     const advance = useClock(t);

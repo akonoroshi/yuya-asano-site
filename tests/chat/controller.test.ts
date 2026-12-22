@@ -92,3 +92,54 @@ for (const lang of ["en", "ja"] as const) {
     assert.equal(fetch.mock.callCount(), 2);
   });
 }
+
+test("conversation mode accepts a spoken response to an ASR correction", async (t) => {
+  const transcript = "Tell me about your peach wreck ignition work";
+  const canonical = "What was your Alexa Prize project?";
+  const paraphrase = "Tell me about your speech recognition work";
+  const answer = "Speech recognition FAQ answer";
+  const ctx: ChatContext = {
+    lang: "en", version: "test", start: [], pages: {},
+    entries: [canonical, paraphrase].map((text) => ({
+      id: "asr", text, norm: normalizeText(text, "en"), ph: "",
+    })),
+    answers: {
+      asr: { canonical, text: answer, parents: [], children: [], alternatives: [], links: [] },
+    },
+    phrases: [], termReadings: {},
+  };
+  storage.clear();
+  t.mock.method(globalThis, "fetch", async (input: RequestInfo | URL) => {
+    assert.equal(input, "/chat/context.en.json");
+    return Response.json(ctx);
+  });
+  t.mock.method(Math, "random", () => 0);
+  let reply = "";
+  let chips: Chip[] = [];
+  const controller = new ChatController("en", {
+    showQuestion() {},
+    startReply() {
+      reply = "";
+      return { append(text) { reply += text; }, finish() {}, fail: assert.fail };
+    },
+    setChips(list) { chips = list; },
+    setBusy() {},
+  }, chatStrings.en);
+  await controller.load();
+  const prompt = controller.ask(transcript, { source: "voice", alternatives: [transcript, "Tell me about your speech recognation work"], handsFree: true });
+  assert.ok(controller.isBusy());
+  assert.ok(controller.isAwaitingConfirmation(), "a spoken choice can arrive during the prompt");
+  await prompt;
+  assert.equal(reply, "Wait, did you mean “What was your Alexa Prize project”?");
+
+  const yes = chips.find((chip) => chip.role === "yes");
+  assert.ok(yes);
+  await controller.ask("Yeah.", { source: "voice", alternatives: ["Yeah."], handsFree: true });
+  await setImmediate();
+  assert.equal(reply, answer);
+  assert.ok(!controller.isAwaitingConfirmation());
+  assert.deepEqual(JSON.parse(storage.get("chat:en")!).history, [
+    { role: "user", content: canonical },
+    { role: "assistant", content: answer },
+  ]);
+});
