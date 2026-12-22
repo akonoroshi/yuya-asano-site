@@ -589,6 +589,7 @@ export class ChatController {
       pending.splice(0).forEach(emitTag);
     };
     let sentenceSpeech = false;
+    let audioStream = false;
     try {
       for await (const ev of streamChat({ lang: this.lang, messages: this.history.slice(-HISTORY_SENT) }, inflight.abort.signal)) {
         if (inflight.retracted) break;
@@ -597,13 +598,14 @@ export class ChatController {
           sources = ev.sources ?? [];
           related = ev.related ?? [];
           sentenceSpeech = ev.sentenceSpeech === true;
+          audioStream = ev.audioStream === true;
           if (pacer) pacer.sentenceSpeech = sentenceSpeech;
         }
         else if (ev.type === "delta") {
           tagged += ev.text;
           write(tags.push(ev.text));
         }
-        else if (ev.type === "say") emit("chat:say", { text: ev.text, exp: ev.exp, sig: ev.sig, sentenceSpeech });
+        else if (ev.type === "say") emit("chat:say", { text: ev.text, exp: ev.exp, sig: ev.sig, sentenceSpeech, audioStream });
         else if (ev.type === "error") {
           failed = true;
           errorText = this.strings.errors[ev.code === "interrupted" ? "interrupted" : "unavailable"];

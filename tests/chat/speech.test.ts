@@ -137,6 +137,7 @@ test("clip keys depend on the voice fingerprint, the language, and the exact uni
 
 function mockEnv(upstream: (body: { lang: string; text: string }, fp: string | null) => Response) {
   const calls: unknown[] = [];
+  const urls: string[] = [];
   const store = new Map<string, Response>();
   (globalThis as unknown as { caches: unknown }).caches = {
     default: {
@@ -145,7 +146,8 @@ function mockEnv(upstream: (body: { lang: string; text: string }, fp: string | n
     },
   };
   const headers: Headers[] = [];
-  globalThis.fetch = (async (_url: string, init: RequestInit) => {
+  globalThis.fetch = (async (url: string, init: RequestInit) => {
+    urls.push(url);
     const body = JSON.parse(String(init.body));
     calls.push(body);
     headers.push(new Headers(init.headers));
@@ -161,7 +163,7 @@ function mockEnv(upstream: (body: { lang: string; text: string }, fp: string | n
   } as never;
   const waits: Promise<unknown>[] = [];
   const ctx = { waitUntil: (p: Promise<unknown>) => waits.push(p) } as never;
-  return { env, ctx, calls, waits, headers };
+  return { env, ctx, calls, waits, headers, urls };
 }
 
 const ttsRequest = (body: unknown) =>
@@ -217,4 +219,38 @@ test("/api/tts treats a Cloudflare Access refusal (a redirect to its login page)
   const body = { lang: "en", text: ev.text, exp: ev.exp, sig: ev.sig, fp: "0123456789abcdef" };
   const res = await tts(ttsRequest(body), env, ctx, new URL("https://site.example/api/tts"), true);
   assert.equal(res.status, 503);
+});
+
+test("/api/tts relays a dev PCM response body without waiting for the whole sentence", async () => {
+  let output!: ReadableStreamDefaultController<Uint8Array>;
+  const { env, ctx, waits, calls, urls } = mockEnv(() =>
+    new Response(new ReadableStream({ start: (controller) => { output = controller; } }), {
+      headers: {
+        "Content-Type": "application/octet-stream",
+        "X-Audio-Format": "s16le-framed",
+        "X-Audio-Sample-Rate": "24000",
+        "X-Audio-Channels": "1",
+      },
+    }),
+  );
+  Object.assign(env, { TTS_STREAMING: "true" });
+  const stream = new SayStream(env, "en");
+  await stream.push("This is a complete sentence.");
+  const [event] = await stream.flush();
+  assert.equal(event.type, "say");
+  if (event.type !== "say") return;
+  const body = { lang: "en", text: event.text, exp: event.exp, sig: event.sig, fp: "0123456789abcdef", stream: true };
+  const res = await tts(ttsRequest(body), env, ctx, new URL("https://site.example/api/tts"), true);
+  assert.equal(res.status, 200);
+  assert.equal(res.headers.get("X-Audio-Format"), "s16le-framed");
+  assert.deepEqual(urls, ["https://tts.example/v1/speech/stream"]);
+  assert.deepEqual(calls, [{ lang: "en", text: event.text }]);
+  const reader = res.body!.getReader();
+  output.enqueue(Uint8Array.of(2, 0, 0, 0, 42, 0));
+  assert.deepEqual((await reader.read()).value, Uint8Array.of(2, 0, 0, 0, 42, 0));
+  output.enqueue(Uint8Array.of(0, 0, 0, 0));
+  output.close();
+  assert.deepEqual((await reader.read()).value, Uint8Array.of(0, 0, 0, 0));
+  assert.equal((await reader.read()).done, true);
+  assert.equal(waits.length, 0);
 });

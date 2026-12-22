@@ -137,6 +137,7 @@ async function chat(req: Request, env: ChatEnv, ctx: ExecutionContext, url: URL)
     .filter((p) => p.url && !seen.has(p.url) && seen.add(p.url))
     .map((p) => ({ label: p.title, href: p.url }));
   const sentenceSpeech = env.TTS_SENTENCE_SPEECH === "true" && ttsEnabled(env);
+  const audioStream = sentenceSpeech && lang === "en" && env.TTS_STREAMING === "true";
   const system = systemPrompt(lang, passages, sentenceSpeech);
   // FAQ answers among the matches become the follow-up chips after this answer (free for the browser).
   const related = [
@@ -161,7 +162,7 @@ async function chat(req: Request, env: ChatEnv, ctx: ExecutionContext, url: URL)
         for (const ev of await say.push(t)) await send(ev);
       };
       try {
-        await send({ type: "meta", mode: "llm", sources, related, ...(sentenceSpeech && { sentenceSpeech }) });
+        await send({ type: "meta", mode: "llm", sources, related, ...(sentenceSpeech && { sentenceSpeech }), ...(audioStream && { audioStream }) });
         try {
           for await (const t of gemini(env, system, messages)) await write(t);
         } catch (e) {

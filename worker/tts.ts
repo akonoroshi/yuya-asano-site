@@ -110,7 +110,7 @@ export async function tts(req: Request, env: ChatEnv, ctx: ExecutionContext, url
   if (!ttsEnabled(env)) return json(503, "unavailable");
   const raw = await req.text();
   if (raw.length > 2_000) return json(413, "too_long");
-  let body: { lang?: unknown; text?: unknown; exp?: unknown; sig?: unknown; fp?: unknown };
+  let body: { lang?: unknown; text?: unknown; exp?: unknown; sig?: unknown; fp?: unknown; stream?: unknown };
   try {
     body = JSON.parse(raw);
   } catch {
@@ -125,13 +125,14 @@ export async function tts(req: Request, env: ChatEnv, ctx: ExecutionContext, url
   const ip = req.headers.get("CF-Connecting-IP") ?? "unknown";
   if (!(await env.TTS_LIMIT.limit({ key: ip })).success) return json(429, "rate_limited");
 
+  const stream = body.stream === true && lang === "en" && env.TTS_STREAMING === "true";
   // Same fingerprint and text: same audio. The edge cache saves the VM for repeated replies
   // (the off-topic redirects, for example, if their clips are missing).
   const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(text)));
   const hash = Array.from(digest.slice(0, 16), (b) => b.toString(16).padStart(2, "0")).join("");
   const cacheKey = new Request(`${url.origin}/__tts-cache/${fp}/${lang}/${hash}.mp3`);
   const cache = caches.default;
-  const hit = await cache.match(cacheKey);
+  const hit = stream ? undefined : await cache.match(cacheKey);
   if (hit) return hit;
 
   const requestedTimeout = Number(env.TTS_UPSTREAM_TIMEOUT_MS);
@@ -139,7 +140,7 @@ export async function tts(req: Request, env: ChatEnv, ctx: ExecutionContext, url
     ? Math.min(requestedTimeout, 60_000) : DEFAULT_UPSTREAM_TIMEOUT_MS;
   let upstream: Response;
   try {
-    upstream = await fetch(`${env.TTS_URL.replace(/\/$/, "")}/v1/speech`, {
+    upstream = await fetch(`${env.TTS_URL.replace(/\/$/, "")}/v1/speech${stream ? "/stream" : ""}`, {
       method: "POST",
       headers: {
         "Content-Type": "application/json",
@@ -148,7 +149,7 @@ export async function tts(req: Request, env: ChatEnv, ctx: ExecutionContext, url
         ...accessHeaders(env),
       },
       body: JSON.stringify({ lang, text }),
-      signal: AbortSignal.timeout(upstreamTimeout),
+      signal: stream ? AbortSignal.any([req.signal, AbortSignal.timeout(upstreamTimeout)]) : AbortSignal.timeout(upstreamTimeout),
       // Cloudflare Access answers a missing or wrong service token with a redirect to its login
       // page; following it would return HTML as if it were audio.
       redirect: "manual",
@@ -168,9 +169,21 @@ export async function tts(req: Request, env: ChatEnv, ctx: ExecutionContext, url
     log({ event: "tts_error", lang, stage: "fingerprint", expected: fp });
     return json(409, "voice_changed");
   }
-  if (!upstream.ok || !upstream.body || !upstream.headers.get("Content-Type")?.startsWith("audio/mpeg")) {
+  const contentType = stream ? "application/octet-stream" : "audio/mpeg";
+  if (!upstream.ok || !upstream.body || !upstream.headers.get("Content-Type")?.startsWith(contentType)) {
     log({ event: "tts_error", lang, stage: "upstream", status: upstream.status });
     return json(503, "unavailable");
+  }
+  if (stream) {
+    if (upstream.headers.get("X-Audio-Format") !== "s16le-framed"
+      || upstream.headers.get("X-Audio-Sample-Rate") !== "24000"
+      || upstream.headers.get("X-Audio-Channels") !== "1") {
+      await upstream.body.cancel().catch(() => {});
+      return json(503, "unavailable");
+    }
+    return new Response(upstream.body, {
+      headers: { "Content-Type": contentType, "X-Audio-Format": "s16le-framed", "Cache-Control": "no-store" },
+    });
   }
   const res = new Response(upstream.body, {
     headers: { "Content-Type": "audio/mpeg", "Cache-Control": `public, max-age=${CACHE_TTL_S}` },
