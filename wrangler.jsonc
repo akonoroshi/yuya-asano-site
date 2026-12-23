@@ -32,7 +32,6 @@
       "GEMINI_THINKING_LEVEL": "low",
       "GEMINI_FIRST_TEXT_TIMEOUT_MS": "8000",
       "GEMINI_FALLBACK_MODEL": "gemini-3.1-flash-lite",
-      "FLASH_LITE_BENCHMARK_HASH": "49c8f08e17afe1be2ab6e9aaa0116e0223c329b4289dab5286fa772f0f1ceefb",
       "FALLBACK_MODEL": "@cf/meta/llama-3.3-70b-instruct-fp8-fast",
       "DAILY_LLM_LIMIT": "300",
       "DAILY_FALLBACK_LIMIT": "30",

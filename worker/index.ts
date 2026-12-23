@@ -15,7 +15,6 @@
 import { canned, pick, systemPrompt, type Passage } from "./prompt.ts";
 import { gemini, workersAi } from "./llm.ts";
 import { SayStream, tts, ttsEnabled, ttsStreamingEnabled } from "./tts.ts";
-import { flashLiteBenchmark } from "./flash-lite-benchmark.ts";
 import { rerank } from "./rerank.ts";
 import type { ChatEnv } from "./env.ts";
 import type { ApiErrorCode, ChatMessage, Lang, Link, ServerEvent } from "../src/lib/chat/types.ts";
@@ -86,8 +85,6 @@ async function chat(req: Request, env: ChatEnv, ctx: ExecutionContext, url: URL)
   if (typeof parsed === "string") return json(parsed === "too_long" ? 413 : 400, parsed);
   const { lang, messages } = parsed;
   if (await rateLimited(req, env)) return json(429, "rate_limited");
-  const benchmark = await flashLiteBenchmark(env, messages.at(-1)!.content, ctx);
-  if (benchmark) return benchmark;
 
   // Retrieval query: the question plus the previous one, so follow-ups like
   // "how did you evaluate it?" keep their subject without an LLM rewrite.
