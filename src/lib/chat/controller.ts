@@ -72,7 +72,7 @@ const SAVED_ENTRIES = 40; // transcript entries kept in sessionStorage
 /** What the transcript shows, saved so the conversation can be restored on the next page. */
 type LogEntry =
   | { role: "user"; text: string }
-  | { role: "assistant"; text: string; links?: Link[]; sources?: Link[]; error?: string };
+  | { role: "assistant"; text: string; links?: Link[]; citations?: Link[]; error?: string };
 
 /** Which chips are showing, saved so they come back the same on the next page. */
 type ChipState =
@@ -215,7 +215,7 @@ export class ChatController {
         const r = this.view.startReply();
         if (entry.text) r.append(entry.text);
         if (entry.error) r.fail(entry.error);
-        else r.finish({ links: entry.links, sources: entry.sources });
+        else r.finish({ links: entry.links, sources: entry.citations });
       }
     }
     // A conversation continued on a different page starts from that page's chips, if it has
@@ -641,7 +641,6 @@ export class ChatController {
       for await (const ev of streamChat({ lang: this.lang, messages: this.history.slice(-HISTORY_SENT) }, signal)) {
         signal.throwIfAborted();
         if (ev.type === "meta") {
-          sources = ev.sources ?? [];
           related = ev.related ?? [];
           sentenceSpeech = ev.sentenceSpeech === true;
           audioStream = ev.audioStream === true;
@@ -653,6 +652,9 @@ export class ChatController {
           inflight.answering = true;
           tagged += ev.text;
           write(tags.push(ev.text));
+        }
+        else if (ev.type === "done") {
+          sources = ev.sources ?? [];
         }
         else if (ev.type === "say") {
           pacer?.unitQueued();
@@ -701,7 +703,8 @@ export class ChatController {
       emit("chat:reply-end", { text: reply, tagged });
       if (reply.trim()) this.history.push({ role: "assistant", content: reply.trim() });
       else this.history.pop(); // drop the unanswered question so a retry doesn't send it twice
-      this.log.push({ role: "assistant", text: reply.trim(), sources: failed ? undefined : sources, error: errorText });
+      const citations = failed || errorText || inflight.abort.signal.aborted ? undefined : sources;
+      this.log.push({ role: "assistant", text: reply.trim(), citations, error: errorText });
       this.setBusy(false);
       // The topic of an LLM answer is the most related curated answer that is a chip topic.
       const topic = inflight.abort.signal.aborted ? null : related.find((id) => this.ctx?.answers[id]?.chip) ?? null;

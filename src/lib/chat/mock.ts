@@ -100,7 +100,7 @@ export async function* mockChat(body: { lang: Lang; messages: ChatMessage[] }, m
     .flatMap((id) => ctx.answers[id].links)
     .filter((l) => /^\/(ja\/)?projects\//.test(l.href) && !seen.has(l.href) && !!seen.add(l.href))
     .slice(0, 2);
-  yield { type: "meta", mode: "llm", sources, related: ids.slice(0, 3), voice: false };
+  yield { type: "meta", mode: "llm", related: ids.slice(0, 3), voice: false };
   // Keep the curated answer's tags, so the mock exercises the same events as a real reply.
   const text = top.text.replace(/^((?:\[(?:act|emo):[^\]]+\])*)/, (tags) => `${tags}${prefix[body.lang]}`);
   const chars = Array.from(text);
@@ -114,5 +114,5 @@ export async function* mockChat(body: { lang: Lang; messages: ChatMessage[] }, m
     yield { type: "delta", text: chars.slice(i, i + step).join("") };
     await sleep(mode === "slow" ? 90 : 25);
   }
-  yield { type: "done" };
+  yield { type: "done", sources };
 }

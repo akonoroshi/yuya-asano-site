@@ -54,12 +54,12 @@ export type RouteResult =
 
 /** Events the Worker streams back (server-sent events, one JSON object per event). */
 export type ServerEvent =
-  | { type: "meta"; mode: "llm" | "canned"; reason?: "offtopic"; sources?: Link[]; related?: string[]; sentenceSpeech?: boolean; audioStream?: boolean; voice?: boolean }
+  | { type: "meta"; mode: "llm" | "canned"; reason?: "offtopic"; related?: string[]; sentenceSpeech?: boolean; audioStream?: boolean; voice?: boolean }
   | { type: "delta"; text: string }
   /** One unit of the reply to speak (speech.ts), signed so /api/tts only voices the site's own replies. */
   | { type: "say"; text: string; exp: number; sig: string }
   | { type: "error"; code: "interrupted" | "unavailable" }
-  | { type: "done" };
+  | { type: "done"; sources?: Link[] };
 
 /** Error codes the Worker returns as JSON with a non-200 status. */
 export type ApiErrorCode = "rate_limited" | "turn_limit" | "daily_limit" | "too_long" | "unavailable" | "bad_request";

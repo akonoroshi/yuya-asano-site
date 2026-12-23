@@ -13,6 +13,7 @@
 //
 // POST /api/tts: voices one signed sentence through the TTS server (see tts.ts).
 import { canned, pick, systemPrompt, type Passage } from "./prompt.ts";
+import { CitationStream } from "./citations.ts";
 import { gemini, workersAi } from "./llm.ts";
 import { SayStream, tts, ttsEnabled, ttsStreamingEnabled } from "./tts.ts";
 import { rerank } from "./rerank.ts";
@@ -132,10 +133,7 @@ async function chat(req: Request, env: ChatEnv, ctx: ExecutionContext, url: URL)
   const passages: Passage[] = ordered
     .slice(0, PASSAGES)
     .map(({ md }) => ({ title: md.title, url: md.url, text: md.text }));
-  const seen = new Set<string>();
-  const sources: Link[] = passages
-    .filter((p) => p.url && !seen.has(p.url) && seen.add(p.url))
-    .map((p) => ({ label: p.title, href: p.url }));
+
   const sentenceSpeech = env.TTS_SENTENCE_SPEECH === "true" && ttsEnabled(env);
   const audioStream = sentenceSpeech && ttsStreamingEnabled(env, lang);
   const system = systemPrompt(lang, passages, sentenceSpeech);
@@ -159,16 +157,20 @@ async function chat(req: Request, env: ChatEnv, ctx: ExecutionContext, url: URL)
       let provider = "gemini";
       let model = env.GEMINI_MODEL;
       let answer = "";
+      let citations = new CitationStream();
+      let sources: Link[] = [];
       let failure: string | undefined;
       const say = new SayStream(env, lang, sentenceSpeech);
       // Each chunk goes out as text first; a sentence's "say" event follows once it's complete.
-      const write = async (t: string) => {
+      const write = async (chunk: string) => {
+        const t = citations.push(chunk);
+        if (!t) return;
         answer += t;
         await send({ type: "delta", text: t });
         for (const ev of await say.push(t)) await send(ev);
       };
       try {
-        await send({ type: "meta", mode: "llm", sources, related, voice: ttsEnabled(env), ...(sentenceSpeech && { sentenceSpeech }), ...(audioStream && { audioStream }) });
+        await send({ type: "meta", mode: "llm", related, voice: ttsEnabled(env), ...(sentenceSpeech && { sentenceSpeech }), ...(audioStream && { audioStream }) });
         for (const candidate of geminiModels) {
           model = candidate.id;
           try {
@@ -179,21 +181,24 @@ async function chat(req: Request, env: ChatEnv, ctx: ExecutionContext, url: URL)
             geminiFailures.push({ model, error });
             if (answer) throw e; // The visitor has already received part of this answer.
             failure = error;
+            citations = new CitationStream();
           }
         }
         if (!answer) {
+          citations = new CitationStream();
           provider = "workers-ai";
           model = env.FALLBACK_MODEL;
           if (!(await budget.take("fallback", Number(env.DAILY_FALLBACK_LIMIT)))) throw new Error("fallback budget spent");
           for await (const t of workersAi(env, system, messages)) await write(t);
         }
         if (!answer) throw new Error("empty answer");
+        sources = citations.sources(passages);
       } catch (e) {
         failure = String(e);
         await send({ type: "error", code: answer ? "interrupted" : "unavailable" }).catch(() => {});
       } finally {
         for (const ev of await say.flush().catch(() => [])) await send(ev).catch(() => {});
-        await send({ type: "done" }).catch(() => {});
+        await send(sources.length ? { type: "done", sources } : { type: "done" }).catch(() => {});
         await writer.close().catch(() => {});
         // Questions that reached the LLM: review these and move frequent ones into faq.ts.
         const rr = reranked.ok ? { rerank: "voyage", rerankMs: reranked.ms, rerankTokens: reranked.tokens } : { rerank: reranked.reason, rerankMs: reranked.ms };

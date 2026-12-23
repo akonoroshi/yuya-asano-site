@@ -430,3 +430,49 @@ for (const scripted of [false, true]) {
     assert.equal(replies[1], "The follow-up reply.");
   });
 }
+
+test("only completed citations are shown and restored", async (t) => {
+  const ctx: ChatContext = {
+    lang: "en", version: "test", start: [], pages: {}, entries: [], answers: {}, phrases: [], termReadings: {},
+  };
+  const source = { label: "Supporting paper", href: "/support" };
+  const unrelated = { label: "Unrelated paper", href: "/unrelated" };
+  const frame = (event: object) => `data: ${JSON.stringify(event)}\n\n`;
+  t.mock.method(globalThis, "fetch", async (input: RequestInfo | URL) => {
+    if (input === "/chat/context.en.json") return Response.json(ctx);
+    assert.equal(input, "/api/chat");
+    return new Response(
+      frame({ type: "meta", mode: "llm", voice: false, sources: [unrelated] }) +
+      frame({ type: "delta", text: "A supported answer." }) +
+      frame({ type: "done", sources: [source] }),
+    );
+  });
+  storage.clear();
+  let shown: { sources?: { label: string; href: string }[] } | undefined;
+  const view = {
+    showQuestion() {},
+    startReply() {
+      return { append() {}, finish(extra?: typeof shown) { shown = extra; }, fail: assert.fail };
+    },
+    setChips() {},
+    setBusy() {},
+  };
+  const controller = new ChatController("en", view, chatStrings.en);
+  await controller.load();
+  await controller.ask("Explain the first result", { source: "typed" });
+  assert.deepEqual(shown?.sources, [source]);
+  const saved = JSON.parse(storage.get("chat:en")!);
+  assert.deepEqual(saved.log.at(-1).citations, [source]);
+  shown = undefined;
+  const restored = new ChatController("en", view, chatStrings.en);
+  await restored.load();
+  assert.deepEqual(shown?.sources, [source]);
+
+  // Older transcripts stored every retrieved link in sources. Do not restore them.
+  delete saved.log.at(-1).citations;
+  saved.log.at(-1).sources = [unrelated];
+  storage.set("chat:en", JSON.stringify(saved));
+  shown = undefined;
+  await new ChatController("en", view, chatStrings.en).load();
+  assert.equal(shown?.sources, undefined);
+});
