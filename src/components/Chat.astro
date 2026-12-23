@@ -1,0 +1,1125 @@
+---
+// The chat over the full-screen character: one caption for the current reply, a row of
+// suggested-question chips that changes with the conversation, a slim input bar, and the full
+// conversation in a transcript drawer. Talks to the 3D character only through window events, so either can load
+// or fail without the other:
+//   chat:reply-start / chat:reply-end           a reply begins / ends (with its plain and tagged text)
+//   chat:tag   { kind: "act" | "emo", name, strength?, at }   a behavior tag the text just reached
+// Shino's own voice (voice.ts) listens to the same events; the Voice button in the top bar
+// (ChatStage.astro) turns it on and off.
+// While her voice is off, a "Hear Shino" button under the opening line turns it on, and she
+// greets out loud. Voice input has two modes, chosen the first time the visitor taps the
+// microphone and changeable from the small arrow next to it: tap to ask (asr.ts) and
+// conversation (conversation.ts).
+import type { Lang } from "../i18n/ui";
+import { chatStrings } from "../data/chat/strings";
+// The voice's credit line, required by the VOICEVOX speaker's terms wherever her voice is used.
+import voices from "../../tts-server/voices.json";
+
+interface Props {
+  lang: Lang;
+  /** Wait for a "chat:init" event before loading anything (used by the corner launcher). */
+  lazy?: boolean;
+  /** Which page the chat is on, for page-specific starting chips (faq.ts pageChips). */
+  page?: string;
+}
+const { lang, lazy = false, page = "home" } = Astro.props;
+
+const strings = chatStrings[lang];
+const intro = page.startsWith("project:") ? strings.introProject : strings.intro;
+const voiceCredit = lang === "ja" ? voices.ja.credit : "";
+---
+
+<section class="chat" data-chat data-lang={lang} data-chat-lazy={lazy ? "" : undefined} data-chat-page={page} data-chat-intro={intro} aria-label={strings.region}>
+  <p class="chat-asked" data-asked hidden><span class="chat-sr">{strings.youAsked} </span><span data-asked-text></span></p>
+  <!-- About four lines tall so the reply never covers much of the character. Replies stream in
+       and the caption follows the newest text; tabindex lets keyboard users scroll back. -->
+  <div class="chat-reply">
+    <div class="chat-caption" data-caption aria-live="polite" tabindex="0">
+      <div class="msg-text">{intro}</div>
+    </div>
+    <!-- Only while the opening line is showing and her voice is off (shown by the script). -->
+    <div class="chat-hear" data-hear hidden>
+      <button type="button" class="chat-hear-btn" data-hear-btn>
+        <svg viewBox="0 0 24 24" width="15" height="15" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M4 9.5h3.5L12 5.5v13l-4.5-4H4z"></path>
+          <path d="M15.5 9a4 4 0 0 1 0 6M18 6.5a7.5 7.5 0 0 1 0 11"></path>
+        </svg>
+        <span>{strings.hearShino}</span>
+      </button>
+    </div>
+  </div>
+  <div class="chat-chips" data-chips role="group" aria-label={strings.suggested}></div>
+  <!-- Shown the first time the visitor taps the microphone, and again from the arrow next to it. -->
+  <div class="chat-voice-choice" id={`chat-voice-choice-${lang}`} data-voice-choice hidden role="group" aria-labelledby={`chat-voice-title-${lang}`}>
+    <p class="chat-voice-title" id={`chat-voice-title-${lang}`}>{strings.voiceChoiceTitle}</p>
+    <div class="chat-voice-options">
+      <button type="button" class="chat-voice-option" data-voice-mode="conversation">
+        <span class="chat-voice-name">{strings.modeConversation}<svg class="chat-voice-check" viewBox="0 0 24 24" width="16" height="16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.5l4.5 4.5L19 7.5"></path></svg></span>
+        <span class="chat-voice-desc">{strings.modeConversationDesc}</span>
+      </button>
+      <button type="button" class="chat-voice-option" data-voice-mode="tap">
+        <span class="chat-voice-name">{strings.modeTap}<svg class="chat-voice-check" viewBox="0 0 24 24" width="16" height="16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.5l4.5 4.5L19 7.5"></path></svg></span>
+        <span class="chat-voice-desc">{strings.modeTapDesc}</span>
+      </button>
+    </div>
+    <button type="button" class="chat-voice-dismiss" data-voice-dismiss>{strings.notNow}</button>
+  </div>
+  <form class="chat-input" data-form>
+    <label class="chat-sr" for={`chat-q-${lang}`}>{strings.label}</label>
+    <textarea id={`chat-q-${lang}`} rows="1" maxlength="500" placeholder={strings.placeholder} data-input></textarea>
+    <button type="button" class="chat-icon" data-mic hidden aria-pressed="false" aria-label={strings.micStart} title={strings.micStart}>
+      <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round">
+        <rect x="9" y="3" width="6" height="11" rx="3"></rect>
+        <path d="M5.5 11a6.5 6.5 0 0 0 13 0M12 17.5V21"></path>
+      </svg>
+    </button>
+    <!-- Reopens the voice mode choice. Shown once a mode is chosen, except while tap to ask
+         is listening, so the stop button stands alone then. -->
+    <button type="button" class="chat-icon chat-mic-more" data-mic-more hidden aria-controls={`chat-voice-choice-${lang}`} aria-expanded="false" aria-label={strings.changeVoiceMode} title={strings.changeVoiceMode}>
+      <svg viewBox="0 0 24 24" width="14" height="14" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M7 14.5l5-5 5 5"></path>
+      </svg>
+    </button>
+    <button type="submit" class="chat-icon chat-send" data-send aria-label={strings.send} title={strings.send}>
+      <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M12 19V5M6 11l6-6 6 6"></path>
+      </svg>
+    </button>
+  </form>
+  <div class="chat-note">
+    <span>{strings.disclosure}</span>
+    {voiceCredit && <span>{strings.voiceCredit.replace("{credit}", voiceCredit)}</span>}
+    <span data-status role="status" hidden></span>
+  </div>
+  <aside class="chat-transcript" id={`chat-transcript-${lang}`} data-transcript hidden aria-label={strings.transcript}>
+    <div class="chat-transcript-head">
+      <span>{strings.transcript}</span>
+      <button type="button" class="chat-icon" data-transcript-close aria-label={strings.closeTranscript} title={strings.closeTranscript}>
+        <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M6 6l12 12M18 6L6 18"></path></svg>
+      </button>
+    </div>
+    <ol class="chat-log" data-log>
+      <li class="msg msg--agent"><div class="msg-text">{intro}</div></li>
+    </ol>
+  </aside>
+  <script type="application/json" data-strings set:html={JSON.stringify(strings)} />
+</section>
+
+<script>
+  import { canRecognizeLocally, Listener, speechSupported, type ListenError } from "../lib/chat/asr.ts";
+  import { ConversationListener } from "../lib/chat/conversation.ts";
+  import { ChatController, type ChatStrings, type ReplyView } from "../lib/chat/controller.ts";
+  import { PlaybackEcho } from "../lib/chat/playback-echo.ts";
+  import { prependToAlternatives } from "../lib/chat/turn.ts";
+  import { VoicePlayer } from "../lib/chat/voice.ts";
+  import type { Lang, Link } from "../lib/chat/types.ts";
+
+  type Strings = ChatStrings & {
+    sources: string;
+    micStart: string;
+    micStop: string;
+    micConversation: string;
+    changeVoiceMode: string;
+    listeningNote: string;
+    conversationFallback: string;
+    idleStopped: string;
+    voiceLocal: string;
+    voiceCloud: string;
+    loadFailed: string;
+    listen: Record<ListenError, string>;
+  };
+
+  // The home page starts the chat right away. The chat behind the corner launcher waits until
+  // it is opened, so other pages don't download the FAQ data or dictionaries until then.
+  for (const root of document.querySelectorAll<HTMLElement>("[data-chat]")) {
+    if (root.hasAttribute("data-chat-lazy")) root.addEventListener("chat:init", () => setup(root), { once: true });
+    else setup(root);
+  }
+
+  function setup(root: HTMLElement) {
+    const lang = root.dataset.lang as Lang;
+    const s = JSON.parse(root.querySelector("[data-strings]")!.textContent!) as Strings;
+    const $ = <T extends HTMLElement>(sel: string) => root.querySelector<T>(sel)!;
+    const asked = $<HTMLElement>("[data-asked]");
+    const askedText = $<HTMLElement>("[data-asked-text]");
+    const caption = $<HTMLElement>("[data-caption]");
+    const chips = $<HTMLElement>("[data-chips]");
+    const form = $<HTMLFormElement>("[data-form]");
+    const input = $<HTMLTextAreaElement>("[data-input]");
+    const send = $<HTMLButtonElement>("[data-send]");
+    const mic = $<HTMLButtonElement>("[data-mic]");
+    const status = $<HTMLElement>("[data-status]");
+    const transcript = $<HTMLElement>("[data-transcript]");
+    // The toggle lives in the top bar of ChatStage.astro, outside this component.
+    const openBtn = (root.closest("[data-chat-stage]") ?? document).querySelector<HTMLButtonElement>("[data-chat-transcript-toggle]");
+    const log = $<HTMLOListElement>("[data-log]");
+    const choice = $<HTMLElement>("[data-voice-choice]");
+    const micMore = $<HTMLButtonElement>("[data-mic-more]");
+    const hear = $<HTMLElement>("[data-hear]");
+    let lastAsked = ""; // the "You asked" line, restored after live speech is shown there
+    let afterIdle: (() => void) | null = null; // runs when the controller stops being busy
+
+    const el = <K extends keyof HTMLElementTagNameMap>(tag: K, cls: string, text?: string) => {
+      const e = document.createElement(tag);
+      e.className = cls;
+      if (text) e.textContent = text;
+      return e;
+    };
+    const anchor = (l: Link) => {
+      const a = el("a", "inline", l.label);
+      a.href = l.href;
+      // Same rule as Base.astro: other sites and PDFs open in a new tab.
+      if (!l.href.startsWith("/") || l.href.endsWith(".pdf")) {
+        a.target = "_blank";
+        a.rel = "noopener noreferrer";
+      }
+      return a;
+    };
+    /** Plain text with [label](url) links; everything else stays text, never HTML. */
+    const renderText = (target: HTMLElement, text: string) => {
+      target.replaceChildren();
+      const re = /\[([^\]]+)\]\(((?:https?:\/\/|\/)[^)\s]+)\)/g;
+      let at = 0;
+      for (const m of text.matchAll(re)) {
+        target.append(text.slice(at, m.index), anchor({ label: m[1], href: m[2] }));
+        at = m.index! + m[0].length;
+      }
+      target.append(text.slice(at));
+    };
+    const extras = (target: HTMLElement, extra?: { links?: Link[]; sources?: Link[] }) => {
+      if (extra?.links?.length) {
+        const row = el("p", "msg-links");
+        row.append(...extra.links.map(anchor));
+        target.append(row);
+      }
+      if (extra?.sources?.length) {
+        const row = el("p", "msg-sources", `${s.sources}: `);
+        extra.sources.forEach((l, i) => row.append(...(i ? [", ", anchor(l)] : [anchor(l)])));
+        target.append(row);
+      }
+    };
+    const scrollLog = () => log.scrollTo({ top: log.scrollHeight });
+    // While a reply streams in, the caption follows the newest text, like subtitles. If the
+    // visitor scrolls up to reread, it stops following until they scroll back to the bottom.
+    // A fade at the bottom edge shows there is more text below.
+    let follow = true;
+    const fromBottom = () => caption.scrollHeight - caption.clientHeight - caption.scrollTop;
+    const updateCaption = () => caption.classList.toggle("has-more", fromBottom() > 2);
+    caption.addEventListener(
+      "scroll",
+      () => {
+        follow = fromBottom() <= 4;
+        updateCaption();
+      },
+      { passive: true },
+    );
+    const followCaption = () => {
+      if (follow) caption.scrollTop = caption.scrollHeight;
+      updateCaption();
+    };
+    new ResizeObserver(updateCaption).observe(caption);
+
+    /* ---------- Transcript drawer ---------- */
+    const setTranscript = (open: boolean) => {
+      transcript.hidden = !open;
+      openBtn?.setAttribute("aria-expanded", String(open));
+      if (open) {
+        scrollLog();
+        $<HTMLButtonElement>("[data-transcript-close]").focus();
+      } else openBtn?.focus();
+    };
+    openBtn?.addEventListener("click", () => setTranscript(transcript.hasAttribute("hidden")));
+    // Esc closes the transcript first; only a second Esc closes the full-screen chat dialog.
+    const isOpen = () => !transcript.hasAttribute("hidden");
+    const choosing = () => !choice.hasAttribute("hidden");
+    // Replaced in setupVoice; until then the choice can't be open.
+    let closeChoice = (_focusMic = true) => {};
+    document.addEventListener("keydown", (e) => {
+      if (e.key === "Escape" && (isOpen() || choosing())) {
+        e.preventDefault();
+        e.stopPropagation();
+        if (isOpen()) setTranscript(false);
+        else closeChoice();
+      }
+    }, { capture: true });
+    root.closest("dialog")?.addEventListener("cancel", (e) => {
+      if (isOpen() || choosing()) e.preventDefault();
+    });
+    root.closest("dialog")?.addEventListener("close", () => {
+      transcript.hidden = true;
+      openBtn?.setAttribute("aria-expanded", "false");
+    });
+    $<HTMLButtonElement>("[data-transcript-close]").addEventListener("click", () => setTranscript(false));
+
+    const controller = new ChatController(
+      lang,
+      {
+        hasRecordedReply: (text) => player.hasRecordedLine(text),
+        showQuestion(text) {
+          lastAsked = text;
+          asked.classList.remove("is-live");
+          askedText.textContent = text;
+          asked.hidden = false;
+          const li = el("li", "msg msg--user");
+          li.append(el("div", "msg-text", text));
+          log.append(li);
+          scrollLog();
+        },
+        startReply(): ReplyView {
+          // The caption shows only the current reply; the transcript keeps every reply.
+          const capText = el("div", "msg-text");
+          caption.replaceChildren(capText);
+          caption.scrollTop = 0;
+          follow = true;
+          caption.classList.add("is-pending");
+          const li = el("li", "msg msg--agent");
+          const logText = el("div", "msg-text");
+          li.append(logText);
+          log.append(li);
+          let raw = "";
+          return {
+            hint(t) {
+              capText.textContent = t;
+              capText.classList.add("is-hint");
+            },
+            append(t) {
+              caption.classList.remove("is-pending");
+              capText.classList.remove("is-hint");
+              raw += t;
+              capText.textContent = logText.textContent = raw.trimStart();
+              followCaption();
+              scrollLog();
+            },
+            finish(extra) {
+              caption.classList.remove("is-pending");
+              renderText(capText, raw.trim());
+              renderText(logText, raw.trim());
+              extras(caption, extra);
+              extras(li, extra);
+              followCaption();
+              scrollLog();
+            },
+            fail(message) {
+              caption.classList.remove("is-pending");
+              capText.classList.remove("is-hint");
+              if (!raw.trim()) capText.textContent = "";
+              if (raw.trim()) {
+                renderText(capText, raw.trim());
+                renderText(logText, raw.trim());
+              }
+              caption.append(el("p", "msg-error", message));
+              li.append(el("p", "msg-error", message));
+              followCaption();
+            },
+          };
+        },
+        setChips(list) {
+          chips.replaceChildren(
+            ...list.map((c) => {
+              const b = el("button", c.kind === "confirm" ? "chat-chip chat-chip--confirm" : "chat-chip", c.label);
+              b.type = "button";
+              b.addEventListener("click", () => {
+                if (!controller.isBusy()) c.onPick();
+              });
+              return b;
+            }),
+          );
+        },
+        setBusy(busy) {
+          send.disabled = busy;
+          chips.toggleAttribute("aria-disabled", busy);
+          root.toggleAttribute("aria-busy", busy);
+          // After the controller finishes its own bookkeeping (chips, saving) in this tick.
+          if (!busy && afterIdle) setTimeout(() => !controller.isBusy() && afterIdle?.(), 0);
+        },
+        retract() {
+          // The last question and everything after it (its unanswered reply) leave the transcript.
+          const users = log.querySelectorAll<HTMLElement>(".msg--user");
+          const last = users[users.length - 1];
+          for (let n: Element | null = last ?? null; n; ) {
+            const next: Element | null = n.nextElementSibling;
+            n.remove();
+            n = next;
+          }
+          lastAsked = users.length > 1 ? (users[users.length - 2].textContent ?? "") : "";
+          // Shino goes back to waiting while the visitor finishes.
+          caption.replaceChildren(el("div", "msg-text"));
+          caption.classList.add("is-pending");
+        },
+      },
+      s,
+      root.dataset.chatPage,
+    );
+
+    /* ---------- Shino's voice (voice.ts): off until the Voice button or a voice conversation ---------- */
+    const stage = root.closest("[data-chat-stage]") ?? document;
+    window.addEventListener("voice:barge-in", () => controller.interruptReply());
+    const player = new VoicePlayer(lang);
+    const voiceBtn = stage.querySelector<HTMLButtonElement>("[data-chat-voice-toggle]");
+    // The opening line is still the caption: nothing has been asked or restored yet.
+    const atOpening = () => caption.textContent?.trim() === root.dataset.chatIntro;
+    const setVoice = (on: boolean) => {
+      player.setEnabled(on);
+      // Turned on before anything was said on this page: she greets out loud.
+      if (on && atOpening()) player.sayOnce(root.dataset.chatIntro!);
+    };
+    // "Hear Shino" under the opening line: the same as turning on the Voice button, which it
+    // presses, so the visitor sees where to turn her off. Gone once she has spoken or the
+    // caption shows anything else.
+    const syncHear = () => {
+      hear.hidden = !voiceBtn || player.enabled || player.hasSpoken || !atOpening();
+    };
+    $<HTMLButtonElement>("[data-hear-btn]").addEventListener("click", () => {
+      setVoice(true);
+      voiceBtn?.focus(); // the button disappears; keep keyboard focus on the setting it changed
+    });
+    new MutationObserver(syncHear).observe(caption, { childList: true, subtree: true, characterData: true });
+    window.addEventListener("character:voice-state", syncHear);
+    syncHear();
+    const syncVoiceBtn = () => {
+      voiceBtn?.setAttribute("aria-pressed", String(player.enabled));
+      controller.setVoiceCaptions(player.enabled); // with voice on, captions follow the audio
+    };
+    syncVoiceBtn();
+    if (voiceBtn) {
+      voiceBtn.hidden = false;
+      syncVoiceBtn();
+      voiceBtn.addEventListener("click", () => setVoice(!player.enabled));
+    }
+    window.addEventListener("character:voice-state", syncVoiceBtn);
+    // Mobile browsers only play audio after a gesture: any tap or key in the chat counts.
+    for (const type of ["pointerdown", "keydown"]) stage.addEventListener(type, () => player.unlock(), { capture: true });
+
+    /* ---------- Text input ---------- */
+    let voice: { top: string; alternatives: string[] } | null = null;
+    const grow = () => {
+      input.style.height = "auto";
+      input.style.height = `${input.scrollHeight}px`;
+    };
+    input.addEventListener("input", grow);
+    input.addEventListener("keydown", (e) => {
+      if (e.key === "Enter" && !e.shiftKey && !e.isComposing) {
+        e.preventDefault();
+        form.requestSubmit();
+      }
+    });
+    form.addEventListener("submit", (e) => {
+      e.preventDefault();
+      const text = input.value.trim();
+      if (!text || controller.isBusy()) return;
+      // Spoken and unedited: pass the recognizer's alternatives on. Edited: treat as typed.
+      const opts = voice && voice.top === text ? { source: "voice" as const, alternatives: voice.alternatives } : { source: "typed" as const };
+      voice = null;
+      input.value = "";
+      grow();
+      controller.ask(text, opts);
+    });
+
+    /* ---------- Load the FAQ (this also shows the first chips), then voice ---------- */
+    controller.load().then(
+      (ctx) => {
+        if (speechSupported()) setupVoice(ctx.phrases);
+      },
+      () => {
+        status.textContent = s.loadFailed;
+        status.hidden = false;
+      },
+    );
+
+    function setupVoice(phrases: string[]) {
+      void controller.warmPhonemes();
+      mic.hidden = false;
+      let transcribeNote = "";
+      const setStatus = (text: string) => {
+        status.textContent = text;
+        status.hidden = !text;
+      };
+      canRecognizeLocally(lang).then((local) => {
+        transcribeNote = local ? s.voiceLocal : s.voiceCloud;
+        if (status.hidden) setStatus(transcribeNote);
+      });
+
+      /* ----- Mode: asked on the first tap, kept for the tab like the conversation ----- */
+      type Mode = "conversation" | "tap";
+      const MODE_KEY = "chat:voice-mode";
+      let mode: Mode | null = null;
+      try {
+        const saved = sessionStorage.getItem(MODE_KEY);
+        if (saved === "conversation" || saved === "tap") mode = saved;
+      } catch {
+        /* storage disabled: ask again on each page */
+      }
+      let tap: Listener | null = null;
+      let tapCancelled = false;
+      let conv: ConversationListener | null = null;
+
+      const updateMic = () => {
+        const live = !!tap || !!conv?.isActive;
+        const label = live ? s.micStop : mode === "conversation" ? s.micConversation : s.micStart;
+        mic.setAttribute("aria-pressed", String(live));
+        mic.setAttribute("aria-label", label);
+        mic.title = label;
+        root.classList.toggle("is-listening", live);
+        micMore.hidden = !mode || !!tap;
+      };
+      const setMode = (m: Mode) => {
+        mode = m;
+        try {
+          sessionStorage.setItem(MODE_KEY, m);
+        } catch {
+          /* fine: it just won't carry over */
+        }
+        updateMic();
+      };
+      updateMic();
+
+      const options = [...choice.querySelectorAll<HTMLButtonElement>("[data-voice-mode]")];
+      let opener: HTMLButtonElement = mic; // focus goes back here when the choice closes
+      const openChoice = (from: HTMLButtonElement) => {
+        opener = from;
+        // Reopened from the arrow: the current mode is marked, and focused.
+        for (const b of options) {
+          if (b.dataset.voiceMode === mode) b.setAttribute("aria-current", "true");
+          else b.removeAttribute("aria-current");
+        }
+        choice.hidden = false;
+        root.classList.add("is-choosing");
+        micMore.setAttribute("aria-expanded", "true");
+        (options.find((b) => b.dataset.voiceMode === mode) ?? options[0])?.focus();
+      };
+      closeChoice = (focusMic = true) => {
+        choice.hidden = true;
+        root.classList.remove("is-choosing");
+        micMore.setAttribute("aria-expanded", "false");
+        if (focusMic) (opener.hidden ? mic : opener).focus();
+      };
+      for (const b of options) {
+        b.addEventListener("click", () => {
+          closeChoice(false);
+          setMode(b.dataset.voiceMode as Mode);
+          mic.focus();
+          startVoice();
+        });
+      }
+      $<HTMLButtonElement>("[data-voice-dismiss]").addEventListener("click", () => closeChoice());
+
+      const stopAll = (reason: "user" | "hidden") => {
+        if (tap) {
+          tapCancelled = true;
+          tap.abort();
+        }
+        conv?.stop(reason);
+      };
+      mic.addEventListener("click", () => {
+        if (tap) return tap.stop(); // tap to ask: stop early and keep what was heard
+        if (conv?.isActive) return conv.stop("user");
+        if (choosing()) return closeChoice();
+        if (!mode) return openChoice(mic);
+        startVoice();
+      });
+      micMore.addEventListener("click", () => {
+        if (choosing()) return closeChoice();
+        // A live conversation stops while the choice is open, so the mic doesn't hear it.
+        // (The arrow is hidden while tap to ask listens.) Picking a mode starts it right away,
+        // as on the first tap; "Not now" just closes.
+        stopAll("user");
+        openChoice(micMore);
+      });
+      const startVoice = () => (mode === "conversation" ? startConversation() : startTap());
+
+      // Never leave the microphone on behind the visitor's back.
+      document.addEventListener("visibilitychange", () => {
+        if (document.hidden) stopAll("hidden");
+      });
+      window.addEventListener("pagehide", () => stopAll("hidden"));
+      root.closest("dialog")?.addEventListener("close", () => stopAll("user"));
+
+      /* ----- Tap to ask: one question, shown in the input to check before sending ----- */
+      async function startTap() {
+        input.value = "";
+        grow();
+        tapCancelled = false;
+        tap = new Listener(lang, phrases, (interim) => {
+          input.value = interim;
+          grow();
+        });
+        updateMic();
+        try {
+          const { alternatives } = await tap.start();
+          input.value = alternatives[0];
+          voice = { top: alternatives[0], alternatives };
+          grow();
+          input.focus();
+        } catch (e) {
+          if (!tapCancelled) {
+            const code = (typeof e === "string" && e in s.listen ? e : "unavailable") as ListenError;
+            setStatus(s.listen[code]);
+          }
+          input.value = "";
+          grow();
+        } finally {
+          tap = null;
+          updateMic();
+        }
+      }
+
+      /* ----- Conversation: always on, sent when the visitor finishes speaking ----- */
+      let prefix: ReturnType<ChatController["retractPending"]> = null;
+      let queued: { alternatives: string[]; waitingLineStarted: boolean } | null = null;
+      let replying = false;
+      let audible = false;
+      const playback = new PlaybackEcho(lang);
+      const syncSpeaking = () => conv?.setSpeaking(replying || audible, audible);
+
+      // Live words go in the "You asked" line, so the input stays free for typing.
+      const showLive = (text: string) => {
+        if (text) {
+          askedText.textContent = text;
+          asked.classList.add("is-live");
+          asked.hidden = false;
+        } else {
+          asked.classList.remove("is-live");
+          askedText.textContent = lastAsked;
+          asked.hidden = !lastAsked;
+        }
+      };
+      const submitVoice = (alternatives: string[], waitingLineStarted = false) => {
+        if (!alternatives.length) return;
+        if (controller.isBusy()) {
+          queued = { alternatives, waitingLineStarted }; // the latest turn wins
+          return;
+        }
+        controller.ask(alternatives[0], { source: "voice", alternatives, handsFree: true, waitingLineStarted });
+      };
+      afterIdle = () => {
+        if (!queued) return;
+        const q = queued;
+        queued = null;
+        submitVoice(q.alternatives, q.waitingLineStarted);
+      };
+      const flushPrefix = () => {
+        if (!prefix) return;
+        const p = prefix;
+        prefix = null;
+        submitVoice([p.question], p.waitingLineStarted);
+      };
+
+      // A reply can be interrupted during generation, playback, or the wait between audio units.
+      // Only an audible unit needs the additional protection against speaker echo.
+      window.addEventListener("chat:reply-start", () => {
+        replying = true;
+        syncSpeaking();
+      });
+      window.addEventListener("chat:reply-end", () => {
+        replying = false;
+        syncSpeaking();
+      });
+      window.addEventListener("voice:unit", (e) => {
+        const { text, skipped } = (e as CustomEvent<{ text: string; skipped?: boolean }>).detail;
+        if (skipped) return;
+        playback.start(text, Infinity, performance.now());
+        audible = true;
+        syncSpeaking();
+      });
+      const endPlayback = () => {
+        if (!audible) return;
+        audible = false;
+        playback.end(performance.now());
+        syncSpeaking();
+      };
+      window.addEventListener("voice:unit-end", endPlayback);
+      window.addEventListener("character:speech-end", endPlayback);
+      // A spoken backchannel isn't playback of a reply: the visitor's turn goes on, and only its
+      // words are kept out of the transcript (backchannel.ts).
+      window.addEventListener("voice:backchannel-played", (e) => {
+        const { text, ms } = (e as CustomEvent<{ text: string; ms: number }>).detail;
+        conv?.noteBackchannel(text, ms);
+      });
+
+      async function startConversation() {
+        // A spoken conversation gets spoken answers (unless voice was turned off in this tab).
+        // Here, still inside the click that started it, so the browser allows the audio.
+        player.autoEnable();
+        const listener = new ConversationListener(lang, phrases, {
+          onInterim: showLive,
+          isAwaitingConfirmation: () => controller.isAwaitingConfirmation(),
+          onUserTalking() {
+            // The visitor kept talking after a turn was sent: take it back if it isn't answered yet.
+            const q = controller.retractPending();
+            if (q) prefix = q;
+          },
+          onTurn(alternatives) {
+            const merged = prefix ? prependToAlternatives(prefix.question, alternatives, lang) : alternatives;
+            const waitingLineStarted = prefix?.waitingLineStarted;
+            prefix = null;
+            submitVoice(merged, waitingLineStarted);
+          },
+          onTurnDropped: flushPrefix,
+          onStop(reason) {
+            if (conv === listener) conv = null;
+            showLive("");
+            flushPrefix();
+            updateMic();
+            if (reason === "failed" || reason === "unsupported") {
+              setMode("tap");
+              setStatus(s.conversationFallback);
+            } else if (reason === "not-allowed") setStatus(s.listen["not-allowed"]);
+            else if (reason === "idle") setStatus(s.idleStopped);
+            else setStatus(transcribeNote);
+          },
+        }, playback);
+        conv = listener;
+        try {
+          await listener.start();
+          if (listener.isActive) {
+            syncSpeaking();
+            setStatus(s.listeningNote);
+          }
+        } catch (e) {
+          if (conv === listener) conv = null;
+          if (e === "not-allowed") setStatus(s.listen["not-allowed"]);
+          else {
+            setMode("tap");
+            setStatus(s.conversationFallback);
+          }
+        }
+        updateMic();
+      }
+    }
+  }
+</script>
+
+<style is:global>
+  /* Global because the caption, chips, and transcript are filled by script (scoped styles
+     wouldn't reach them); every selector is prefixed with .chat. Uses the site's tokens from
+     global.css: visitor = learner color, character = agent color, as in the conversation
+     replays. Everything floats over the full-screen character, so every surface is opaque. */
+  .chat {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    width: 100%;
+    max-width: 36rem;
+    margin-inline: auto;
+    font-family: var(--font);
+  }
+
+  .chat .chat-asked {
+    align-self: center;
+    max-width: 100%;
+    margin: 0;
+    padding: 3px 10px;
+    border-radius: 999px;
+    background: var(--surface);
+    color: var(--ink-2);
+    font-size: 13px;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  /* While conversation mode hears the visitor, their words show here as they speak. */
+  .chat .chat-asked.is-live {
+    color: var(--ink);
+  }
+  .chat .chat-asked.is-live::before {
+    content: "";
+    display: inline-block;
+    width: 6px;
+    height: 6px;
+    margin-right: 6px;
+    border-radius: 50%;
+    background: var(--learner);
+    vertical-align: 1px;
+    animation: chat-pulse 1.2s var(--ease-in-out) infinite;
+  }
+  /* The caption and, under the opening line, "Hear Shino", on one card. */
+  .chat .chat-reply {
+    border-radius: 14px;
+    background: var(--agent-soft);
+  }
+  .chat .chat-caption {
+    /* About four lines of text; longer replies scroll inside the caption. */
+    max-height: min(20vh, 7.5rem); /* for browsers without the lh unit */
+    max-height: min(20vh, calc(4lh + 20px));
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    scrollbar-width: thin;
+    padding: 10px 14px;
+    border-radius: 14px;
+    color: var(--ink);
+    font-size: 15px;
+    line-height: 1.55;
+  }
+  .chat .chat-hear {
+    display: flex;
+    justify-content: flex-end;
+    margin-top: -4px;
+    padding: 0 10px 10px;
+  }
+  .chat .chat-hear[hidden] {
+    display: none;
+  }
+  .chat .chat-hear-btn {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    min-height: 28px;
+    padding: 3px 12px 3px 10px;
+    border: 1px solid var(--line);
+    border-radius: 999px;
+    background: var(--surface);
+    color: var(--ink);
+    font: inherit;
+    font-size: 13px;
+    cursor: pointer;
+    transition: background-color 160ms var(--ease-out), border-color 160ms var(--ease-out);
+  }
+  .chat .chat-hear-btn:hover {
+    background: var(--hover);
+    border-color: var(--ink-3);
+  }
+  .chat .chat-hear-btn svg {
+    color: var(--agent);
+  }
+  .chat .chat-caption.has-more {
+    mask-image: linear-gradient(to bottom, #000 calc(100% - 1.6em), transparent);
+  }
+  .chat .msg-text {
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+  }
+  .chat .msg-text.is-hint {
+    color: var(--ink-2);
+  }
+  .chat .chat-caption.is-pending .msg-text::after {
+    content: "···";
+    letter-spacing: 2px;
+    color: var(--agent);
+    animation: chat-pulse 1.2s var(--ease-in-out) infinite;
+  }
+  .chat .msg-links {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 4px 14px;
+  }
+  .chat .msg-links,
+  .chat .msg-sources {
+    margin-top: 6px;
+    font-size: 13px;
+    color: var(--ink-2);
+  }
+  .chat .msg-error {
+    margin-top: 6px;
+    font-size: 14px;
+    color: var(--ink-2);
+  }
+
+  /* Several short chips per row; on narrow phones they wrap to a second row at most. */
+  .chat .chat-chips {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: center;
+    gap: 6px;
+  }
+  .chat .chat-chips:empty {
+    display: none;
+  }
+  .chat .chat-chip {
+    min-height: 32px;
+    padding: 5px 12px;
+    border: 1px solid var(--line);
+    border-radius: 999px;
+    background: var(--surface);
+    color: var(--ink);
+    font: inherit;
+    font-size: 14px;
+    white-space: nowrap;
+    cursor: pointer;
+    transition: background-color 160ms var(--ease-out), border-color 160ms var(--ease-out);
+  }
+  .chat .chat-chip:hover {
+    background: var(--hover);
+  }
+  .chat .chat-chip--confirm {
+    border-color: var(--agent);
+  }
+  .chat .chat-chips[aria-disabled] .chat-chip {
+    color: var(--ink-3);
+    cursor: default;
+  }
+
+  /* The voice mode choice takes the chips' place until the visitor picks one. */
+  .chat.is-choosing .chat-chips {
+    display: none;
+  }
+  .chat .chat-voice-choice {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    padding: 10px;
+    border: 1px solid var(--line);
+    border-radius: 14px;
+    background: var(--surface);
+  }
+  .chat .chat-voice-choice[hidden] {
+    display: none;
+  }
+  .chat .chat-voice-title {
+    margin: 0 4px;
+    font-size: 14px;
+    font-weight: 550;
+    color: var(--ink);
+  }
+  .chat .chat-voice-options {
+    display: grid;
+    grid-template-columns: 1fr;
+    gap: 6px;
+  }
+  @media (min-width: 480px) {
+    .chat .chat-voice-options {
+      grid-template-columns: 1fr 1fr;
+    }
+  }
+  .chat .chat-voice-option {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    padding: 8px 10px;
+    border: 1px solid var(--line);
+    border-radius: 10px;
+    background: var(--surface);
+    color: var(--ink);
+    font: inherit;
+    text-align: left;
+    cursor: pointer;
+    transition: background-color 160ms var(--ease-out), border-color 160ms var(--ease-out);
+  }
+  .chat .chat-voice-option:hover {
+    background: var(--hover);
+    border-color: var(--ink-3);
+  }
+  .chat .chat-voice-name {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 8px;
+    font-size: 14px;
+    font-weight: 550;
+  }
+  /* The mode in use, when the choice is reopened from the arrow next to the mic. */
+  .chat .chat-voice-check {
+    display: none;
+    flex: none;
+    color: var(--agent);
+  }
+  .chat .chat-voice-option[aria-current] {
+    border-color: var(--agent);
+  }
+  .chat .chat-voice-option[aria-current] .chat-voice-check {
+    display: block;
+  }
+  .chat .chat-voice-desc {
+    font-size: 13px;
+    line-height: 1.4;
+    color: var(--ink-2);
+  }
+  .chat .chat-voice-dismiss {
+    padding: 0;
+    border: 0;
+    background: none;
+    color: var(--ink-2);
+    font: inherit;
+    text-decoration: underline;
+    text-underline-offset: 2px;
+    cursor: pointer;
+  }
+  .chat .chat-voice-dismiss {
+    align-self: center;
+    font-size: 13px;
+  }
+  .chat .chat-voice-dismiss:hover {
+    color: var(--ink);
+  }
+
+  .chat .chat-input {
+    display: flex;
+    align-items: flex-end;
+    gap: 4px;
+    padding: 4px;
+    border: 1px solid var(--line);
+    border-radius: 14px;
+    background: var(--surface);
+    transition: border-color 160ms var(--ease-out);
+  }
+  .chat .chat-input:focus-within {
+    border-color: var(--ink-3);
+  }
+  .chat .chat-input textarea {
+    flex: 1;
+    min-height: 32px;
+    max-height: 6rem;
+    padding: 5px 8px;
+    border: 0;
+    outline: none;
+    resize: none;
+    background: transparent;
+    color: var(--ink);
+    font: inherit;
+    font-size: 16px; /* 16px keeps iOS Safari from zooming in on focus */
+    line-height: 1.4;
+  }
+  .chat .chat-icon {
+    flex: none;
+    width: 32px;
+    height: 32px;
+    display: grid;
+    place-items: center;
+    border: 0;
+    border-radius: 9px;
+    background: transparent;
+    color: var(--ink-2);
+    cursor: pointer;
+    transition: background-color 160ms var(--ease-out), color 160ms var(--ease-out);
+  }
+  .chat .chat-icon:hover {
+    background: var(--hover);
+    color: var(--ink);
+  }
+  /* display: grid above would otherwise override the hidden attribute (the mic in browsers
+     without speech recognition, the arrow before a mode is chosen). */
+  .chat .chat-icon[hidden] {
+    display: none;
+  }
+  /* The arrow sits right against the mic, so it reads as part of it rather than another
+     button: no background of its own, only a color change. 24px wide keeps it a usable target. */
+  .chat .chat-mic-more {
+    width: 24px;
+    margin-left: -4px;
+  }
+  .chat .chat-mic-more:hover,
+  .chat .chat-mic-more[aria-expanded="true"] {
+    background: transparent;
+    color: var(--ink);
+  }
+  .chat .chat-send {
+    background: var(--ink);
+    color: var(--surface);
+  }
+  .chat .chat-send:hover {
+    background: var(--ink-2);
+    color: var(--surface);
+  }
+  .chat .chat-send:disabled {
+    background: var(--line);
+    color: var(--ink-3);
+    cursor: default;
+  }
+  .chat.is-listening [data-mic] {
+    background: var(--learner);
+    color: var(--surface);
+    animation: chat-ring 1.4s var(--ease-out) infinite;
+  }
+
+  .chat .chat-note {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: center;
+    align-items: baseline;
+    gap: 0 10px;
+    padding: 0 4px;
+    font-size: 12px;
+    line-height: 1.5;
+    color: var(--ink-2);
+    text-align: center;
+  }
+  /* The full conversation, on demand, opening under the Transcript button in the top bar:
+     a side panel on wide screens, a sheet across the top on phones. */
+  .chat .chat-transcript {
+    position: fixed;
+    z-index: 2;
+    inset: 56px 8px auto;
+    max-height: min(70dvh, calc(100dvh - 72px));
+    display: flex;
+    flex-direction: column;
+    border: 1px solid var(--line);
+    border-radius: 16px;
+    background: var(--surface);
+  }
+  .chat .chat-transcript[hidden] {
+    display: none;
+  }
+  @media (min-width: 720px) {
+    .chat .chat-transcript {
+      inset: 56px 16px 16px auto;
+      width: 24rem;
+      max-height: none;
+    }
+  }
+  .chat .chat-transcript-head {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    padding: 8px 8px 8px 16px;
+    border-bottom: 1px solid var(--line);
+    font-size: 14px;
+    font-weight: 550;
+    color: var(--ink);
+  }
+  .chat .chat-log {
+    list-style: none;
+    margin: 0;
+    padding: 12px;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+  }
+  .chat .msg {
+    max-width: 88%;
+    padding: 8px 12px;
+    border-radius: 14px;
+    font-size: 14px;
+    line-height: 1.55;
+    color: var(--ink);
+  }
+  .chat .msg--agent {
+    align-self: flex-start;
+    background: var(--agent-soft);
+    border-bottom-left-radius: 4px;
+  }
+  .chat .msg--user {
+    align-self: flex-end;
+    background: var(--learner-soft);
+    border-bottom-right-radius: 4px;
+  }
+
+  .chat :focus-visible {
+    outline: 2px solid var(--focus);
+    outline-offset: 2px;
+  }
+  .chat .chat-sr {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+
+  @keyframes chat-pulse {
+    50% { opacity: 0.35; }
+  }
+  @keyframes chat-ring {
+    from { box-shadow: 0 0 0 0 var(--learner-soft); }
+    to { box-shadow: 0 0 0 10px transparent; }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .chat .chat-caption.is-pending .msg-text::after,
+    .chat .chat-asked.is-live::before,
+    .chat.is-listening [data-mic] {
+      animation: none;
+    }
+  }
+</style>

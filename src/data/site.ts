@@ -11,7 +11,7 @@ export const profile = {
     { key: "github", href: "https://github.com/akonoroshi" },
     { key: "scholar", href: "https://scholar.google.com/citations?user=0k3K65YAAAAJ&hl=en" },
     { key: "linkedin", href: "https://www.linkedin.com/in/yuya-asano-441373124/" },
-    { key: "chat", href: "#" }, // TODO: point at the chat landing page once it exists
+    { key: "chat", href: "/" }, // the home page is the chat; on the portfolio page this opens it in place
   ],
 } as const;
 
@@ -26,6 +26,8 @@ type SiteText = {
   linkLabels: Record<LinkKey, string>;
   experience: Row[];
   education: Row[];
+  /** For the chat's fact sheet only (not shown on the page): what the LLM may say about the job search. */
+  jobSearch: string;
 };
 
 export const text: Record<Lang, SiteText> = {
@@ -38,7 +40,7 @@ export const text: Record<Lang, SiteText> = {
       "I design, build, and evaluate LLM systems, from agent harnesses for multi-turn dialogue to LLM-as-judge evaluation pipelines and LLM features shipped in industry. At Pitt I built the LLM agent behind Emma, a teachable robot that students teach math to. At SigIQ.ai I built an LLM and retrieval pipeline and shipped a mastery model for a K-12 math tutor. I’m now building an AI learning companion for adults preparing for professional exams.",
       "Finishing my PhD in May 2027 and open to applied scientist, research scientist, and ML engineer roles.",
     ],
-    linkLabels: { cv: "CV (PDF)", github: "GitHub", scholar: "Google Scholar", linkedin: "LinkedIn", chat: "Talk to my AI companion (coming soon!)" },
+    linkLabels: { cv: "CV (PDF)", github: "GitHub", scholar: "Google Scholar", linkedin: "LinkedIn", chat: "Talk to my AI companion" },
     experience: [
       { org: "SigIQ.ai", role: "Machine learning intern", date: "May – Aug 2026",
         desc: "Built a two-stage LLM and retrieval pipeline that labels math lessons with the Common Core standards they cover (+.19–.33 macro F1 over the existing baseline), and shipped a Beta-Bernoulli mastery model as a teacher-facing feature." },
@@ -59,6 +61,7 @@ export const text: Record<Lang, SiteText> = {
       { org: "University of Pittsburgh", role: "PhD, Intelligent Systems", desc: "Advised by Diane Litman. GPA 3.85.", date: "2021 – 2027" },
       { org: "University of Toronto", role: "Honours BSc, Computer Science", desc: "AI focus. GPA 3.97.", date: "2018 – 2021" },
     ],
+    jobSearch: "Based in Pittsburgh. Looking for roles in the Bay Area or remote. Will need visa sponsorship. Does not discuss salary or compensation here: direct those questions to email.",
   },
 
   ja: {
@@ -91,5 +94,6 @@ export const text: Record<Lang, SiteText> = {
       { org: "ピッツバーグ大学", role: "博士課程（Intelligent Systems）", desc: "指導教員：Diane Litman。GPA 3.85。", date: "2021年〜2027年（予定）" },
       { org: "トロント大学", role: "学士（コンピュータサイエンス）", desc: "AI専攻。GPA 3.97。", date: "2018年〜2021年" },
     ],
+    jobSearch: "現在ピッツバーグ在住。ベイエリアまたはリモートのポジションを希望。ビザのスポンサーが必要。給与・報酬についてはここでは話さず、メールでの問い合わせを案内する。",
   },
 };

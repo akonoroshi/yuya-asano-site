@@ -25,6 +25,20 @@ const en = {
   fallbackNotice: "This page is only available in English.",
   switchLabel: "Read this page in Japanese",
   contactNav: "Contact and profiles",
+  portfolio: "Portfolio",
+  transcript: "Transcript",
+  openChat: "Chat with Shino, Yuya's AI companion",
+  closeChat: "Close chat",
+  voice: "Voice",
+  voiceTitle: "Hear Shino's answers",
+  chatLauncherHint: "Ask me about Yuya",
+  chatLauncherHintProject: "Ask me about this project",
+  companionName: "Shino",
+  chatCharacterRole: "Yuya's AI companion",
+  chatCharacterLoading: "Loading Shino…",
+  chatCharacterUnavailable: "Shino’s animation couldn’t load. You can still chat.",
+  chatCharacterRetry: "Try loading Shino in 3D",
+  chatNoScript: "The chat needs JavaScript. You can still browse everything in the",
 };
 
 const ja: Record<keyof typeof en, string> = {
@@ -47,6 +61,20 @@ const ja: Record<keyof typeof en, string> = {
   fallbackNotice: "このページは英語のみです。",
   switchLabel: "このページを英語で読む",
   contactNav: "連絡先とプロフィール",
+  portfolio: "ポートフォリオ",
+  transcript: "会話の履歴",
+  openChat: "浅野のAIコンパニオン、しのと話す",
+  closeChat: "チャットを閉じる",
+  voice: "音声",
+  voiceTitle: "しのの声で聞く",
+  chatLauncherHint: "浅野について聞いてください",
+  chatLauncherHintProject: "このプロジェクトについて聞いてください",
+  companionName: "しの",
+  chatCharacterRole: "浅野のAIコンパニオン",
+  chatCharacterLoading: "しのを読み込み中…",
+  chatCharacterUnavailable: "しののアニメーションを読み込めませんでした。チャットは引き続き使えます。",
+  chatCharacterRetry: "しのの3D表示を試す",
+  chatNoScript: "チャットにはJavaScriptが必要です。すべての内容は次のページでご覧いただけます：",
 };
 
 export const ui = { en, ja };

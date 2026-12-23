@@ -1,0 +1,58 @@
+name: Index chat
+
+on:
+  push:
+    branches: [dev, main]
+    paths:
+      - ".github/workflows/index-chat.yml"
+      - "scripts/chat/**"
+      - "src/content/projects/**"
+      - "src/data/chat/**"
+      - "src/data/publications.json"
+      - "src/lib/chat/tags.ts"
+  workflow_dispatch:
+  schedule:
+    # The existing Scholar import runs on Mondays. GitHub schedules this workflow
+    # only once it exists on the default branch.
+    - cron: "30 14 * * 1"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: site-chat-index-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  sync:
+    if: github.ref == 'refs/heads/dev' || github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.ref }}
+          fetch-depth: 1
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: .nvmrc
+      - name: Read the default-branch publication catalog for dev
+        if: github.ref_name == 'dev'
+        env:
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+        run: |
+          git fetch --depth=1 origin "$DEFAULT_BRANCH"
+          catalog="$RUNNER_TEMP/chat-publications.json"
+          git show FETCH_HEAD:src/data/publications.json > "$catalog"
+          printf 'CHAT_INDEX_EXTRA_PUBLICATIONS=%s\n' "$catalog" >> "$GITHUB_ENV"
+      - name: Install Poppler
+        run: sudo apt-get update && sudo apt-get install -y poppler-utils
+      - name: Sync the branch index
+        env:
+          VECTORIZE_INDEX: ${{ github.ref_name == 'main' && 'site-chat' || 'site-chat-dev' }}
+          CF_ACCOUNT_ID: ${{ vars.CHAT_INDEX_CF_ACCOUNT_ID }}
+          CF_API_TOKEN: ${{ secrets.CHAT_INDEX_CF_API_TOKEN }}
+        run: |
+          : "${CF_ACCOUNT_ID:?Set the repository variable CHAT_INDEX_CF_ACCOUNT_ID}"
+          : "${CF_API_TOKEN:?Set the repository secret CHAT_INDEX_CF_API_TOKEN}"
+          npm run chat:index -- --auto
