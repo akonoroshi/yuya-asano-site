@@ -109,7 +109,8 @@ export async function* mockChat(body: { lang: Lang; messages: ChatMessage[] }, m
     signal?.throwIfAborted();
     if (mode === "cut" && i > chars.length / 2) {
       yield { type: "error", code: "interrupted" };
-      break;
+      yield { type: "done" };
+      return;
     }
     yield { type: "delta", text: chars.slice(i, i + step).join("") };
     await sleep(mode === "slow" ? 90 : 25);

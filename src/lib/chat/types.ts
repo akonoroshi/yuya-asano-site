@@ -21,7 +21,7 @@ export interface ContextEntry {
 }
 
 export interface Answer {
-  canonical: string; // the question shown in "Did you mean …?" and "You asked"
+  canonical: string; // topic chip question and recorded confirmation fallback
   chip?: string; // short label when offered as a chip
   parents: string[]; // parent topics in the chip tree, primary first (empty for top-level topics)
   children: string[]; // subtopics, in chip order
@@ -49,7 +49,8 @@ export interface ChatContext {
 }
 
 export type RouteResult =
-  | { kind: "faq"; id: string; confirm: boolean; via: "social" | "fuzzy" | "contain" | "phoneme"; score: number }
+  | { kind: "faq"; id: string; confirm: false; via: "social"; score: number }
+  | { kind: "faq"; id: string; confirm: boolean; via: "fuzzy" | "contain" | "phoneme"; score: number; matchedText: string }
   | { kind: "none" };
 
 /** Events the Worker streams back (server-sent events, one JSON object per event). */

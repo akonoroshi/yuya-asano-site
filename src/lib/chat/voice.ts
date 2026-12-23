@@ -131,6 +131,15 @@ export class VoicePlayer {
     window.addEventListener("pagehide", () => this.stop());
   }
 
+  /** Whether the manifest contains every unit of a local line. */
+  async hasRecordedLine(text: string): Promise<boolean> {
+    const manifest = await this.loadManifest();
+    if (!manifest) return false;
+    const units = speechUnits(this.lang, text);
+    const keys = await Promise.all(units.map((unit) => speechKey(manifest.fingerprint, this.lang, unit)));
+    return keys.length > 0 && keys.every((key) => manifest.keys.has(key));
+  }
+
   get enabled() {
     return this.on;
   }

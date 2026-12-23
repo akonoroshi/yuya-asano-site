@@ -298,56 +298,66 @@ for (const lang of ["en", "ja"] as const) {
   });
 }
 
-test("conversation mode accepts a spoken response to an ASR correction", async (t) => {
-  const transcript = "Tell me about your peach wreck ignition work";
-  const canonical = "What was your Alexa Prize project?";
-  const paraphrase = "Tell me about your speech recognition work";
-  const answer = "Speech recognition FAQ answer";
-  const ctx: ChatContext = {
-    lang: "en", version: "test", start: [], pages: {},
-    entries: [canonical, paraphrase].map((text) => ({
-      id: "asr", text, norm: normalizeText(text, "en"), ph: "",
-    })),
-    answers: {
-      asr: { canonical, text: answer, parents: [], children: [], alternatives: [], links: [] },
-    },
-    phrases: [], termReadings: {},
-  };
-  storage.clear();
-  t.mock.method(globalThis, "fetch", async (input: RequestInfo | URL) => {
-    assert.equal(input, "/chat/context.en.json");
-    return Response.json(ctx);
-  });
-  t.mock.method(Math, "random", () => 0);
-  let reply = "";
-  let chips: Chip[] = [];
-  const controller = new ChatController("en", {
-    showQuestion() {},
-    startReply() {
-      reply = "";
-      return { append(text) { reply += text; }, finish() {}, fail: assert.fail };
-    },
-    setChips(list) { chips = list; },
-    setBusy() {},
-  }, chatStrings.en);
-  await controller.load();
-  const prompt = controller.ask(transcript, { source: "voice", alternatives: [transcript, "Tell me about your speech recognation work"], handsFree: true });
-  assert.ok(controller.isBusy());
-  assert.ok(controller.isAwaitingConfirmation(), "a spoken choice can arrive during the prompt");
-  await prompt;
-  assert.equal(reply, "Wait, did you mean “What was your Alexa Prize project”?");
+for (const recordings of ["off", "matched", "fallback", "missing"]) {
+  test(`ASR confirmation uses the matching phrasing or a recorded fallback (voice ${recordings})`, async (t) => {
+    const transcript = "Tell me about your peach wreck ignition work";
+    const canonical = "What was your Alexa Prize project?";
+    const paraphrase = "Tell me about your speech recognition work";
+    const answer = "Speech recognition FAQ answer";
+    const ctx: ChatContext = {
+      lang: "en", version: "test", start: [], pages: {},
+      entries: [canonical, paraphrase].map((text) => ({
+        id: "asr", text, norm: normalizeText(text, "en"), ph: "",
+      })),
+      answers: {
+        asr: { canonical, text: answer, parents: [], children: [], alternatives: [], links: [] },
+      },
+      phrases: [], termReadings: {},
+    };
+    storage.clear();
+    t.mock.method(globalThis, "fetch", async (input: RequestInfo | URL) => {
+      assert.equal(input, "/chat/context.en.json");
+      return Response.json(ctx);
+    });
+    t.mock.method(Math, "random", () => 0);
+    let reply = "";
+    let chips: Chip[] = [];
+    const spoken: string[] = [];
+    const onReply = (event: Event) => spoken.push((event as CustomEvent<{ text: string }>).detail.text);
+    window.addEventListener("chat:reply-start", onReply);
+    t.after(() => window.removeEventListener("chat:reply-start", onReply));
+    const controller = new ChatController("en", {
+      showQuestion() {},
+      async hasRecordedReply(text) { return recordings === "matched" || (recordings === "fallback" && text.includes("Alexa Prize")); },
+      startReply() {
+        reply = "";
+        return { append(text) { reply += text; }, finish() {}, fail: assert.fail };
+      },
+      setChips(list) { chips = list; },
+      setBusy() {},
+    }, chatStrings.en);
+    await controller.load();
+    controller.setVoiceCaptions(recordings !== "off");
+    const prompt = controller.ask(transcript, { source: "voice", alternatives: [transcript, "Tell me about your speech recognation work"], handsFree: true });
+    assert.ok(controller.isBusy());
+    assert.ok(controller.isAwaitingConfirmation(), "a spoken choice can arrive during the prompt");
+    await prompt;
+    const expected = recordings === "fallback" ? canonical.slice(0, -1) : paraphrase;
+    assert.equal(reply, `Wait, did you mean “${expected}”?`);
+    assert.equal(spoken[0], reply);
 
-  const yes = chips.find((chip) => chip.role === "yes");
-  assert.ok(yes);
-  await controller.ask("Yeah.", { source: "voice", alternatives: ["Yeah."], handsFree: true });
-  await setImmediate();
-  assert.equal(reply, answer);
-  assert.ok(!controller.isAwaitingConfirmation());
-  assert.deepEqual(JSON.parse(storage.get("chat:en")!).history, [
-    { role: "user", content: canonical },
-    { role: "assistant", content: answer },
-  ]);
-});
+    const yes = chips.find((chip) => chip.role === "yes");
+    assert.ok(yes);
+    await controller.ask("Yeah.", { source: "voice", alternatives: ["Yeah."], handsFree: true });
+    await setImmediate();
+    assert.equal(reply, answer);
+    assert.ok(!controller.isAwaitingConfirmation());
+    assert.deepEqual(JSON.parse(storage.get("chat:en")!).history, [
+      { role: "user", content: paraphrase },
+      { role: "assistant", content: answer },
+    ]);
+  });
+}
 
 for (const scripted of [false, true]) {
   test(`an interrupted ${scripted ? "scripted" : "generated"} reply releases the next turn without revealing queued text`, async (t) => {
@@ -475,4 +485,47 @@ test("only completed citations are shown and restored", async (t) => {
   shown = undefined;
   await new ChatController("en", view, chatStrings.en).load();
   assert.equal(shown?.sources, undefined);
+});
+
+test("uncited and interrupted replies never show retrieved citations", async (t) => {
+  const ctx: ChatContext = {
+    lang: "en", version: "test", start: [], pages: {}, entries: [], answers: {}, phrases: [], termReadings: {},
+  };
+  const retrieved = { label: "Retrieved paper", href: "/retrieved" };
+  const frame = (event: object) => `data: ${JSON.stringify(event)}\n\n`;
+  const responses = [
+    [{ type: "meta", mode: "llm", voice: false, sources: [retrieved] }, { type: "delta", text: "An uncited answer." }, { type: "done" }],
+    [{ type: "meta", mode: "llm", voice: false }, { type: "delta", text: "A partial answer" }, { type: "error", code: "interrupted" }, { type: "done", sources: [retrieved] }],
+  ];
+  t.mock.method(globalThis, "fetch", async (input: RequestInfo | URL) => {
+    if (input === "/chat/context.en.json") return Response.json(ctx);
+    assert.equal(input, "/api/chat");
+    const events = responses.shift();
+    assert.ok(events);
+    return new Response(events.map(frame).join(""));
+  });
+  storage.clear();
+  const finished: unknown[] = [];
+  const failures: string[] = [];
+  const view = {
+    showQuestion() {},
+    startReply() {
+      return { append() {}, finish(extra?: { sources?: unknown }) { finished.push(extra?.sources); }, fail(message: string) { failures.push(message); } };
+    },
+    setChips() {},
+    setBusy() {},
+  };
+  const controller = new ChatController("en", view, chatStrings.en);
+  await controller.load();
+  await controller.ask("First question", { source: "typed" });
+  await controller.ask("Second question", { source: "typed" });
+  assert.deepEqual(finished, [[]]);
+  assert.deepEqual(failures, [chatStrings.en.errors.interrupted]);
+  const saved = JSON.parse(storage.get("chat:en")!);
+  assert.deepEqual(saved.log[1].citations, []);
+  assert.equal(saved.log[3].citations, undefined);
+  finished.length = 0;
+  await new ChatController("en", view, chatStrings.en).load();
+  assert.deepEqual(finished, [[]]);
+  assert.equal(failures.length, 2);
 });

@@ -77,7 +77,7 @@ export function fuzzyRoute(normalizedAlternatives: string[], entries: ContextEnt
       if (s > bestScore) [best, bestScore] = [e, s];
     }
     if (best && bestScore >= cfg.fuzzyThreshold) {
-      return { kind: "faq", id: best.id, confirm: k > 0, via: "fuzzy", score: bestScore };
+      return { kind: "faq", id: best.id, confirm: k > 0, via: "fuzzy", score: bestScore, matchedText: best.text };
     }
   }
   return { kind: "none" };
@@ -123,7 +123,7 @@ export function containRoute(normalized: string, entries: ContextEntry[], lang: 
     }
     if (score >= cfg.fuzzyThreshold && (!best || L > best.e.norm.length || (L === best.e.norm.length && score > best.score))) best = { e, score };
   }
-  return best ? { kind: "faq", id: best.e.id, confirm: true, via: "contain", score: best.score } : { kind: "none" };
+  return best ? { kind: "faq", id: best.e.id, confirm: true, via: "contain", score: best.score, matchedText: best.e.text } : { kind: "none" };
 }
 
 /* ---------------- Weighted LCS ---------------- */
@@ -214,5 +214,5 @@ export function phonemeRoute(hph: string, entries: ContextEntry[], lang: Lang, c
   const byLcs = scores.reduce((a, b) => (b.lcs > a.lcs ? b : a));
   const byCoverage = scores.reduce((a, b) => (b.coverage > a.coverage ? b : a));
   const pick = passes(byLcs) ? byLcs : passes(byCoverage) ? byCoverage : null;
-  return pick ? { kind: "faq", id: pick.entry.id, confirm: true, via: "phoneme", score: pick.coverage } : { kind: "none" };
+  return pick ? { kind: "faq", id: pick.entry.id, confirm: true, via: "phoneme", score: pick.coverage, matchedText: pick.entry.text } : { kind: "none" };
 }

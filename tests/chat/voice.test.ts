@@ -150,6 +150,14 @@ for (const [lang, enableBeforeReply] of [["en", true], ["en", false], ["ja", tru
   });
 }
 
+test("a confirmation needs a recording for every spoken unit", async () => {
+  const complete = "Wait, did you mean the speech recognition project?";
+  const partial = `${complete} Here is another question.`;
+  clipUnits = speechUnits("en", complete);
+  assert.equal(await player.hasRecordedLine(complete), true);
+  assert.equal(await player.hasRecordedLine(partial), false);
+});
+
 test("voice is off until turned on, and then a curated reply plays its clips in order", async () => {
   clipUnits = speechUnits("en", ANSWER);
   emit("chat:reply-start", { text: ANSWER });

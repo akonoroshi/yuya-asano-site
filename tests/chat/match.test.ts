@@ -31,9 +31,9 @@ test("weighted LCS reports where the match sits in the hypothesis", () => {
 test("fuzzy: top hypothesis answers directly, a lower one asks for confirmation", () => {
   const cfg = MATCH_CONFIG.en;
   const top = fuzzyRoute([normalizeText("How to fix the bathroom faucets?", "en")], ctx, cfg);
-  assert.deepEqual(top, { kind: "faq", id: "faucet", confirm: false, via: "fuzzy", score: 1 });
+  assert.deepEqual(top, { kind: "faq", id: "faucet", confirm: false, via: "fuzzy", score: 1, matchedText: ctx[0].text });
   const lower = fuzzyRoute(["something else entirely", normalizeText("how to clean a carpet", "en")], ctx, cfg);
-  assert.equal(lower.kind === "faq" && lower.confirm, true);
+  assert.ok(lower.kind === "faq" && lower.confirm && lower.matchedText === ctx[2].text);
 });
 
 test("Japanese Emma transcripts match the FAQ spelling", () => {
@@ -50,7 +50,7 @@ test('phonetic: "for sit" is matched to "faucet", skipping the inserted "leaky"'
   const r = phonemeRoute(phonemize("how can i fix a leaky bathroom for sit").ph, ctx, "en", MATCH_CONFIG.en);
   assert.equal(r.kind, "faq");
   assert.equal(r.kind === "faq" && r.id, "faucet");
-  assert.equal(r.kind === "faq" && r.confirm, true);
+  assert.ok(r.kind === "faq" && r.confirm && r.matchedText === ctx[0].text);
 });
 
 test("phonetic: unrelated speech matches nothing", () => {

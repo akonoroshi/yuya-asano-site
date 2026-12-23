@@ -6,6 +6,7 @@
 // The DOM lives in Chat.astro, which implements ChatView.
 // The conversation is saved in sessionStorage after every turn, so it carries over between the
 // home page and the chat opened from the corner character on any other page (same tab only).
+import { formatConfirmation } from "../../data/chat/strings.ts";
 import { ChatApiError, streamChat } from "./api.ts";
 import { parseTags, stripTags, TagStream, type Tag } from "./tags.ts";
 import { routeContain, routeFuzzy, type RouteInput } from "./route.ts";
@@ -34,6 +35,7 @@ export interface Chip {
 
 export interface ChatView {
   showQuestion(text: string): void;
+  hasRecordedReply?(text: string): Promise<boolean>;
   startReply(): ReplyView;
   setChips(chips: Chip[]): void;
   setBusy(busy: boolean): void;
@@ -298,17 +300,17 @@ export class ChatController {
       opts.source === "voice" ? { alternatives: opts.alternatives, source: "voice" } : { alternatives: [text], source: "typed" };
 
     const fuzzy = routeFuzzy(input, ctx);
-    if (fuzzy.kind === "faq") return fuzzy.confirm ? this.confirmFaq(fuzzy.id, text, voice) : this.answerFaq(fuzzy.id, text);
+    if (fuzzy.kind === "faq") return fuzzy.confirm ? this.confirmFaq(fuzzy.id, fuzzy.matchedText, text, voice) : this.answerFaq(fuzzy.id, text);
 
     // Typed, with extra words around a phrasing: suggest it, and let the visitor decide.
     const contained = routeContain(input, ctx);
-    if (contained.kind === "faq") return this.confirmFaq(contained.id, text);
+    if (contained.kind === "faq" && contained.confirm) return this.confirmFaq(contained.id, contained.matchedText, text);
 
     if (input.source === "voice") {
       this.setBusy(true);
       const phonetic = await this.phonemeRoute(input.alternatives[0]);
       this.setBusy(false);
-      if (phonetic.kind === "faq") return this.confirmFaq(phonetic.id, text, voice);
+      if (phonetic.kind === "faq" && phonetic.confirm) return this.confirmFaq(phonetic.id, phonetic.matchedText, text, voice);
     }
     return this.askLlm(text, voice);
   }
@@ -543,12 +545,12 @@ export class ChatController {
   }
 
   /** "Did you mean …?" asked in the caption, answered with chips. Both choices are free until "Ask what I said". */
-  private async confirmFaq(id: string, userText: string, waiting?: WaitingLineOptions) {
+  private async confirmFaq(id: string, matchedText: string, userText: string, waiting?: WaitingLineOptions) {
     const ans = this.ctx?.answers[id];
     if (!ans) return this.askLlm(userText, waiting);
     this.setBusy(true);
     const choices: Chip[] = [
-      { label: this.strings.yes, kind: "confirm", role: "yes", onPick: () => this.answerFaq(id, ans.canonical) },
+      { label: this.strings.yes, kind: "confirm", role: "yes", onPick: () => this.answerFaq(id, matchedText) },
       { label: this.strings.askAsSaid, kind: "confirm", role: "as-said", onPick: () => this.askLlm(userText, waiting) },
       { ...this.somethingElseChip(), role: "else" },
     ];
@@ -557,7 +559,15 @@ export class ChatController {
     this.view.setChips([]);
     const r = this.view.startReply();
     const template = this.vary("didYouMean", this.strings.didYouMean);
-    const { text: prompt } = await this.reveal(r, template.replace("{q}", ans.canonical.replace(/[?？]$/, "")));
+    const matched = formatConfirmation(template, matchedText);
+    const recorded = formatConfirmation(template, ans.canonical);
+    let confirmation = matched;
+    if (matched !== recorded && this.voiceCaptions && this.view.hasRecordedReply) {
+      const useFallback = !await this.view.hasRecordedReply(matched) && await this.view.hasRecordedReply(recorded);
+      // Keep the voiced prompt and caption consistent when only the canonical recording exists.
+      if (useFallback && this.voiceCaptions) confirmation = recorded;
+    }
+    const { text: prompt } = await this.reveal(r, confirmation);
     r.finish();
     this.log.push({ role: "assistant", text: prompt });
     this.setBusy(false);

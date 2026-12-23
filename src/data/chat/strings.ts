@@ -3,6 +3,10 @@
 // (the opening, fillers, backchannels, "Did you mean …?", "Something else" replies, repeat
 // lead-ins, errors).
 // After changing a spoken line, run `npm run chat:voice` so her voice matches the new text.
+export function formatConfirmation(template: string, matchedText: string): string {
+  return template.replace("{q}", () => matchedText.replace(/[?？]$/, ""));
+}
+
 export const chatStrings = {
   en: {
     region: "Chat with Shino, Yuya's AI companion",

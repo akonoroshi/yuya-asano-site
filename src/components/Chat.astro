@@ -255,6 +255,7 @@ const voiceCredit = lang === "ja" ? voices.ja.credit : "";
     const controller = new ChatController(
       lang,
       {
+        hasRecordedReply: (text) => player.hasRecordedLine(text),
         showQuestion(text) {
           lastAsked = text;
           asked.classList.remove("is-live");
