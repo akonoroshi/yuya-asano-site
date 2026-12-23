@@ -1,0 +1,384 @@
+---
+// The full-screen chat: the character fills the screen, with the top bar and the chat floating
+// over it. Used two ways, so both look and behave the same:
+//   mode="page"     the home page (/ and /ja/): the name is the page's <h1>, with links to the
+//                   portfolio and the other language
+//   mode="overlay"  inside the dialog opened from the corner character on every other page,
+//                   with a close button instead of those links
+import Chat from "./Chat.astro";
+import LangSwitch from "./LangSwitch.astro";
+import { text } from "../data/site";
+import type { Lang } from "../i18n/ui";
+import { localePath, otherLang, useTranslations } from "../i18n/utils";
+
+interface Props {
+  lang: Lang;
+  mode: "page" | "overlay";
+  /** Page key for page-specific starting chips; see faq.ts pageChips. */
+  chatPage?: string;
+}
+const { lang, mode, chatPage = mode === "page" ? "home" : "work" } = Astro.props;
+const t = useTranslations(lang);
+const s = text[lang];
+const page = mode === "page";
+---
+
+<div class:list={["chat-stage", `chat-stage--${mode}`]} data-chat-stage>
+  <div class="chat-stage-character" data-character-slot data-mode={mode} aria-hidden="true">
+    <img class="chat-character-poster" src="/characters/avatars/shino.png" alt="" loading={page ? "eager" : "lazy"} />
+    <div data-character-mount></div>
+  </div>
+
+  <div class="chat-character-status" role="status">
+    <span class="chat-character-loading">
+      <span class="chat-character-spinner" aria-hidden="true"></span>
+      {t("chatCharacterLoading")}
+    </span>
+    <span class="chat-character-unavailable">{t("chatCharacterUnavailable")}</span>
+    <button class="chat-character-retry" type="button" data-character-retry>{t("chatCharacterRetry")}</button>
+  </div>
+
+  <div class="chat-stage-ui">
+    <div class="chat-stage-top">
+      {page ? (
+        <h1 class="chat-stage-id">
+          <span class="chat-stage-name">{s.displayName}</span>
+          <span class="chat-stage-role">{s.role}</span>
+        </h1>
+      ) : (
+        <p class="chat-stage-id">
+          <span class="chat-stage-name">{t("companionName")}</span>
+          <span class="chat-stage-role">{t("chatCharacterRole")}</span>
+        </p>
+      )}
+      <div class="chat-stage-actions">
+        {page && (
+          <a class="chat-stage-pill" href={localePath(lang, "/work/")}>
+            <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="4" width="16" height="16" rx="3"></rect><path d="M8 9h8M8 13h8M8 17h5"></path></svg>
+            <span class="chat-stage-label">{t("portfolio")}</span>
+          </a>
+        )}
+        <!-- Shino's voice on/off (voice.ts). Shown by Chat.astro's script, so it never appears without JavaScript. -->
+        <button type="button" class="chat-stage-pill chat-stage-voice" data-chat-voice-toggle aria-pressed="false" title={t("voiceTitle")} hidden>
+          <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M4 9.5h3.5L12 5.5v13l-4.5-4H4z"></path>
+            <path class="chat-stage-voice-on" d="M15.5 9a4 4 0 0 1 0 6M18 6.5a7.5 7.5 0 0 1 0 11"></path>
+            <path class="chat-stage-voice-off" d="M16 9.5l5 5M21 9.5l-5 5"></path>
+          </svg>
+          <span class="chat-stage-label">{t("voice")}</span>
+        </button>
+        <button type="button" class="chat-stage-pill" data-chat-transcript-toggle aria-controls={`chat-transcript-${lang}`} aria-expanded="false">
+          <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M5 5h14v10H9l-4 4z"></path></svg>
+          <span class="chat-stage-label">{t("transcript")}</span>
+        </button>
+        {page ? (
+          <LangSwitch lang={lang} href={localePath(otherLang(lang), "/")} />
+        ) : (
+          <button type="button" class="chat-stage-pill" data-chat-close aria-label={t("closeChat")} title={t("closeChat")}>
+            <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M6 6l12 12M18 6L6 18"></path></svg>
+          </button>
+        )}
+      </div>
+    </div>
+
+    <div class="chat-stage-dock">
+      {page && (
+        <noscript>
+          <p class="chat-stage-noscript">{t("chatNoScript")} <a class="inline" href={localePath(lang, "/work/")}>{t("portfolio")}</a></p>
+        </noscript>
+      )}
+      <Chat lang={lang} lazy={!page} page={chatPage} />
+    </div>
+  </div>
+</div>
+
+<script>
+  import { characterEvents } from "../lib/chat/character-events";
+  import { beginMobileCharacterSession, isAppleMobile } from "../lib/chat/character-platform";
+  import { mobileCharacterRevision } from "../lib/chat/character-release";
+
+  declare const __SHINO_CERTIFIED_PLAYBACK__: boolean;
+  declare const __SHINO_WEBSITE_MOTION__: boolean;
+
+  if (__SHINO_CERTIFIED_PLAYBACK__) document.querySelectorAll<HTMLElement>("[data-character-slot]").forEach((slot) => {
+    const lowMemory = isAppleMobile(navigator);
+    const mobileRelease = lowMemory && __SHINO_WEBSITE_MOTION__;
+    const retryButton = slot.nextElementSibling?.querySelector<HTMLButtonElement>("[data-character-retry]");
+    let session: ReturnType<typeof beginMobileCharacterSession>;
+    let unmount: (() => void) | undefined;
+    if (mobileRelease) slot.dataset.characterCanRetry = "";
+    const load = async (retry = false) => {
+      if (slot.dataset.characterState === "loading") return;
+      session?.finish();
+      session = mobileRelease
+        ? beginMobileCharacterSession(() => window.sessionStorage, window, { revision: mobileCharacterRevision, retry })
+        : undefined;
+      if (lowMemory && !session) {
+        slot.dataset.characterState = "portrait";
+        return;
+      }
+      unmount?.();
+      unmount = undefined;
+      slot.dataset.characterState = "loading";
+      const pending: Event[] = [];
+      const capture = (event: Event) => pending.push(event);
+      for (const name of characterEvents) window.addEventListener(name, capture);
+      try {
+        const { mountCharacter } = await import("./CharacterMount");
+        unmount = mountCharacter(slot, pending, lowMemory, session?.failed);
+      } catch (error) {
+        session?.failed();
+        slot.dataset.characterState = "unavailable";
+        console.warn("Unable to start the character renderer", error);
+      } finally {
+        for (const name of characterEvents) window.removeEventListener(name, capture);
+      }
+    };
+    retryButton?.addEventListener("click", () => { void load(true); });
+    if (slot.dataset.mode === "page" || slot.closest("dialog")?.open) {
+      void load();
+    } else {
+      const onOpen = (event: Event) => {
+        if ((event as CustomEvent<{ slot?: HTMLElement }>).detail?.slot !== slot) return;
+        window.removeEventListener("chat:open", onOpen);
+        void load();
+      };
+      window.addEventListener("chat:open", onOpen);
+    }
+  });
+</script>
+
+<style is:global>
+  /* Global so the same rules apply inside the dialog's top layer; every selector starts with
+     .chat-stage. Surfaces over the character are opaque so text stays readable. */
+  .chat-stage {
+    position: fixed;
+    inset: 0;
+    background: var(--paper);
+  }
+  .chat-stage-character {
+    position: absolute;
+    inset: 0;
+  }
+  .chat-stage-character::after {
+    content: "";
+    position: absolute;
+    inset: auto 0 0;
+    height: clamp(4rem, 14vh, 8rem);
+    background: linear-gradient(transparent, var(--paper) 65%);
+    pointer-events: none;
+  }
+  .chat-character-renderer,
+  .chat-character-poster {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+  }
+  .chat-character-poster {
+    object-fit: contain;
+    object-position: center;
+  }
+  .chat-stage-character[data-character-loaded] .chat-character-poster {
+    display: none;
+  }
+  .chat-stage-character:not([data-character-loaded]) .chat-character-renderer {
+    visibility: hidden;
+  }
+  .chat-character-status {
+    position: absolute;
+    z-index: 1;
+    inset-block-start: 37%;
+    inset-inline: 0;
+    display: grid;
+    justify-items: center;
+    padding-inline: 16px;
+    pointer-events: none;
+  }
+  .chat-character-status > span,
+  .chat-character-retry {
+    display: none;
+    align-items: center;
+    gap: 8px;
+    padding: 8px 12px;
+    border: 1px solid var(--line);
+    border-radius: 999px;
+    background: var(--surface);
+    color: var(--ink);
+    font-size: 14px;
+    text-align: center;
+  }
+  .chat-stage-character[data-character-state="loading"] + .chat-character-status .chat-character-loading,
+  .chat-stage-character[data-character-state="unavailable"] + .chat-character-status .chat-character-unavailable {
+    display: inline-flex;
+  }
+  .chat-stage-character[data-character-can-retry][data-character-state="portrait"] + .chat-character-status .chat-character-retry,
+  .chat-stage-character[data-character-can-retry][data-character-state="unavailable"] + .chat-character-status .chat-character-retry {
+    display: inline-flex;
+    pointer-events: auto;
+    cursor: pointer;
+    margin-block-start: 8px;
+  }
+  .chat-character-spinner {
+    flex: none;
+    width: 14px;
+    height: 14px;
+    border: 2px solid var(--line);
+    border-top-color: var(--agent);
+    border-radius: 50%;
+    animation: chat-character-spin 900ms linear infinite;
+  }
+  @keyframes chat-character-spin {
+    to { transform: rotate(1turn); }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .chat-stage-character[data-character-can-retry][data-character-state="portrait"] + .chat-character-status .chat-character-retry,
+  .chat-stage-character[data-character-can-retry][data-character-state="unavailable"] + .chat-character-status .chat-character-retry {
+    display: inline-flex;
+    pointer-events: auto;
+    cursor: pointer;
+    margin-block-start: 8px;
+  }
+  .chat-character-spinner { animation: none; }
+  }
+  .chat-stage-character canvas {
+    display: block;
+    width: 100%;
+    height: 100%;
+  }
+  /* Clicks on empty parts of the UI layer reach the character, in case it becomes interactive. */
+  .chat-stage-ui {
+    position: relative;
+    height: 100%;
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+    gap: 16px;
+    padding: max(12px, env(safe-area-inset-top)) max(16px, env(safe-area-inset-right)) max(12px, env(safe-area-inset-bottom)) max(16px, env(safe-area-inset-left));
+    pointer-events: none;
+  }
+  .chat-stage-top > *,
+  .chat-stage-dock > * {
+    pointer-events: auto;
+  }
+  .chat-stage-dock .chat > * {
+    pointer-events: auto;
+  }
+  .chat-stage-dock .chat {
+    pointer-events: none;
+  }
+
+  .chat-stage-top {
+    display: flex;
+    justify-content: space-between;
+    align-items: flex-start;
+    gap: 12px;
+  }
+  .chat-stage .chat-stage-id {
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+    max-width: min(28rem, 60%);
+    padding: 8px 14px;
+    border: 1px solid var(--line);
+    border-radius: 14px;
+    background: var(--surface);
+    font-size: 15px;
+    font-weight: 400;
+    line-height: 1.4;
+    letter-spacing: 0;
+  }
+  .chat-stage-name {
+    font-weight: 600;
+    color: var(--ink);
+  }
+  .chat-stage-role {
+    font-size: 13px;
+    color: var(--ink-2);
+  }
+  .chat-stage-actions {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: flex-end;
+    gap: 8px;
+  }
+  .chat-stage-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    min-height: 34px;
+    min-width: 34px;
+    padding: 0 12px;
+    border: 1px solid var(--line);
+    border-radius: 999px;
+    background: var(--surface);
+    color: var(--ink);
+    font-size: 14px;
+    font-weight: 500;
+    transition: background-color 160ms var(--ease-out);
+  }
+  .chat-stage-pill:hover {
+    background: var(--hover);
+  }
+  .chat-stage-pill[hidden] {
+    display: none;
+  }
+  /* The speaker icon shows sound waves when voice is on, a cross when it's off. */
+  .chat-stage-voice[aria-pressed="true"] .chat-stage-voice-off,
+  .chat-stage-voice[aria-pressed="false"] .chat-stage-voice-on {
+    display: none;
+  }
+  .chat-stage-voice[aria-pressed="true"] {
+    border-color: var(--agent);
+    color: var(--agent);
+  }
+  .chat-stage .lang-switch {
+    display: inline-flex;
+    align-items: center;
+    min-height: 34px;
+    padding: 0 12px;
+    background: var(--surface);
+  }
+  .chat-stage .lang-switch:hover {
+    background: var(--hover);
+  }
+  @media (max-width: 560px) {
+    /* The renderer frames the seated model to its height. A shorter stage
+       leaves room for arm movement above the chat dock on portrait screens. */
+    .chat-character-renderer {
+      height: 76%;
+      mask-image: linear-gradient(to bottom, black calc(100% - 3rem), transparent);
+    }
+
+    .chat-stage .chat-stage-id {
+      padding: 6px 10px;
+      line-height: 1.25;
+    }
+    .chat-stage-role {
+      font-size: 12px;
+    }
+
+    /* Keep the pill labels accessible when only the icons are visible. */
+    .chat-stage-pill:has(.chat-stage-label) {
+      padding: 0;
+      justify-content: center;
+      width: 34px;
+    }
+    .chat-stage-label {
+      position: absolute;
+      width: 1px;
+      height: 1px;
+      overflow: hidden;
+      clip-path: inset(50%);
+      white-space: nowrap;
+    }
+  }
+  .chat-stage .chat-stage-noscript {
+    max-width: 36rem;
+    margin: 0 auto 8px;
+    padding: 10px 14px;
+    border-radius: 14px;
+    background: var(--surface);
+    font-size: 15px;
+  }
+</style>

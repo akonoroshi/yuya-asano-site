@@ -114,6 +114,10 @@ p { max-width: 64ch; }
 .xp-role { color: var(--ink-2); font-weight: 400; }
 .xp-desc { grid-column: 1; color: var(--ink-2); font-size: 15px; }
 .xp-date { grid-column: 2; grid-row: 1; color: var(--ink-3); font-size: 14px; font-variant-numeric: tabular-nums; white-space: nowrap; }
+@media (max-width: 480px) {
+  .xp li { grid-template-columns: minmax(0, 1fr); }
+  .xp-date { grid-column: 1; grid-row: auto; white-space: normal; }
+}
 
 /* publications */
 .pubs { list-style: none; }
