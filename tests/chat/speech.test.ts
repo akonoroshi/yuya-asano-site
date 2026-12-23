@@ -214,6 +214,26 @@ test("the Worker leaves chunk-split citations out of the text sent to TTS", asyn
   ]);
 });
 
+test("a chunk-split bare beat stays out of signed speech and synthesis", async () => {
+  const { env, ctx, calls } = mockEnv(() => new Response(new Uint8Array([1]), { headers: { "Content-Type": "audio/mpeg" } }));
+  const say = new SayStream(env, "en", true);
+  const events = [
+    ...await say.push("Hello [be"),
+    ...await say.push("at] there."),
+    ...await say.flush(),
+  ];
+  assert.equal(events.length, 1);
+  const [event] = events;
+  assert.equal(event.type, "say");
+  if (event.type !== "say") return;
+  assert.equal(event.text, "Hello there.");
+  const body = { lang: "en", text: event.text, exp: event.exp, sig: event.sig, fp: "0123456789abcdef" };
+  const response = await tts(ttsRequest(body), env, ctx, new URL("https://site.example/api/tts"), true);
+  assert.equal(response.status, 200);
+  assert.equal(calls.length, 1);
+  assert.equal((calls[0] as { text: string }).text, "Hello there.");
+});
+
 test("/api/tts voices a signed sentence once, then serves it from the edge cache", async () => {
   const { env, ctx, calls, waits, headers } = mockEnv(
     (_b, fp) => new Response(new Uint8Array([1, 2, 3]), { status: fp === "0123456789abcdef" ? 200 : 409, headers: { "Content-Type": "audio/mpeg" } }),

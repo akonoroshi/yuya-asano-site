@@ -37,6 +37,8 @@ const EMO_SET = new Set<string>(EMOTIONS);
 
 /** Matches anything shaped like a behavior tag, valid or not. */
 const TAG_RE = /\[(act|emo):([a-z_]+)(?::([0-9.]+))?\]/g;
+// The model occasionally emits a bare marker instead of [act:beat]. Drop it from generated text.
+const LLM_TAG_RE = new RegExp(`${TAG_RE.source}|\\[beat\\]`, "g");
 
 /** A tag's meaning, or a reason it's invalid. `at` is filled in by the caller. */
 export function readTag(kind: string, name: string, strength?: string): TagBody | string {
@@ -60,9 +62,10 @@ export function parseTags(tagged: string, mode: "trusted" | "llm" = "trusted"): 
   const errors: string[] = [];
   let text = "";
   let last = 0;
-  for (const m of tagged.matchAll(TAG_RE)) {
+  for (const m of tagged.matchAll(mode === "llm" ? LLM_TAG_RE : TAG_RE)) {
     text += tagged.slice(last, m.index);
     last = m.index! + m[0].length;
+    if (m[0] === "[beat]") continue;
     const tag = readTag(m[1], m[2], m[3]);
     if (typeof tag === "string") errors.push(`${m[0]}: ${tag}`);
     else if (mode === "trusted" || tag.kind !== "act" || !isCuratedHoldTag(tag.name)) {
