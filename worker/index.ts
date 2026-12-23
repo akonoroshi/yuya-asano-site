@@ -8,7 +8,7 @@
 //   4. off-topic gate: nothing on the site is similar -> canned reply, no LLM
 //   5. global daily LLM budget (Durable Object)
 //   6. rerank the candidates with Voyage (see rerank.ts); on any failure, keep the Vectorize order
-//   7. Gemini, then Workers AI if Gemini fails before its first token (own, smaller budget)
+//   7. Gemini models, then Workers AI if they fail before sending text (own, smaller budget)
 // Each reply is also cut into signed sentences ("say" events) for Shino's live voice.
 //
 // POST /api/tts: voices one signed sentence through the TTS server (see tts.ts).
@@ -151,7 +151,13 @@ async function chat(req: Request, env: ChatEnv, ctx: ExecutionContext, url: URL)
 
   ctx.waitUntil(
     (async () => {
+      const geminiModels = [{ id: env.GEMINI_MODEL, thinkingLevel: env.GEMINI_THINKING_LEVEL }];
+      if (env.GEMINI_FALLBACK_MODEL && env.GEMINI_FALLBACK_MODEL !== env.GEMINI_MODEL) {
+        geminiModels.push({ id: env.GEMINI_FALLBACK_MODEL, thinkingLevel: "" });
+      }
+      const geminiFailures: { model: string; error: string }[] = [];
       let provider = "gemini";
+      let model = env.GEMINI_MODEL;
       let answer = "";
       let failure: string | undefined;
       const say = new SayStream(env, lang, sentenceSpeech);
@@ -163,12 +169,21 @@ async function chat(req: Request, env: ChatEnv, ctx: ExecutionContext, url: URL)
       };
       try {
         await send({ type: "meta", mode: "llm", sources, related, voice: ttsEnabled(env), ...(sentenceSpeech && { sentenceSpeech }), ...(audioStream && { audioStream }) });
-        try {
-          for await (const t of gemini(env, system, messages)) await write(t);
-        } catch (e) {
-          if (answer) throw e; // partway through: don't restart in a different voice
-          failure = String(e);
+        for (const candidate of geminiModels) {
+          model = candidate.id;
+          try {
+            for await (const t of gemini(env, system, messages, candidate)) await write(t);
+            break;
+          } catch (e) {
+            const error = String(e);
+            geminiFailures.push({ model, error });
+            if (answer) throw e; // The visitor has already received part of this answer.
+            failure = error;
+          }
+        }
+        if (!answer) {
           provider = "workers-ai";
+          model = env.FALLBACK_MODEL;
           if (!(await budget.take("fallback", Number(env.DAILY_FALLBACK_LIMIT)))) throw new Error("fallback budget spent");
           for await (const t of workersAi(env, system, messages)) await write(t);
         }
@@ -182,7 +197,7 @@ async function chat(req: Request, env: ChatEnv, ctx: ExecutionContext, url: URL)
         await writer.close().catch(() => {});
         // Questions that reached the LLM: review these and move frequent ones into faq.ts.
         const rr = reranked.ok ? { rerank: "voyage", rerankMs: reranked.ms, rerankTokens: reranked.tokens } : { rerank: reranked.reason, rerankMs: reranked.ms };
-        log({ event: "chat_llm", lang, question, topScore, ...rr, provider, sources: sources.map((s) => s.href), answer, failure });
+        log({ event: "chat_llm", lang, question, topScore, ...rr, provider, model, sources: sources.map((s) => s.href), answer, failure, geminiFailures });
       }
     })(),
   );
