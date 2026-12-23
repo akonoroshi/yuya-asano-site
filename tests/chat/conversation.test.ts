@@ -116,6 +116,15 @@ test("conversation filters echo before display and submission, and yields to a s
   recognize(echo, result("What about his teaching?", true), result("wait", false));
   advance(20);
   assert.equal(bargeIns, 2, "an explicit stop command can interrupt immediately");
+  listener.setSpeaking(false);
+  playback.end(performance.now());
+  const stop = result("wait", true);
+  recognize(echo, result("What about his teaching?", true), stop);
+  advance(800);
+  assert.deepEqual(submitted, [["What about his teaching?"]], "a stop command does not submit a new question");
+  recognize(echo, result("What about his teaching?", true), stop, result("Tell me about the next project", true));
+  advance(800);
+  assert.deepEqual(submitted, [["What about his teaching?"], ["Tell me about the next project"]]);
 });
 
 test("an immediate follow-up uses mic timing while late playback text is still filtered", async (t) => {

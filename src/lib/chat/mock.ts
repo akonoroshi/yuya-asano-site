@@ -74,13 +74,15 @@ const offtopic: Record<Lang, string> = {
   ja: "[emo:concerned:0.3][act:normalize_error]ごめんなさい、私がお答えできるのは、浅野の研究やプロジェクト、経歴のことだけなんです。おすすめの質問を試すか、そのほかのことはメールでお問い合わせくださいね。",
 };
 
-export async function* mockChat(body: { lang: Lang; messages: ChatMessage[] }, mode: Mode): AsyncGenerator<ServerEvent> {
+export async function* mockChat(body: { lang: Lang; messages: ChatMessage[] }, mode: Mode, signal?: AbortSignal): AsyncGenerator<ServerEvent> {
   await sleep(500); // network and retrieval time
+  signal?.throwIfAborted();
   if (mode === "error") throw new ChatApiError("unavailable");
   if (mode === "limit") throw new ChatApiError("daily_limit");
   if (mode === "rate") throw new ChatApiError("rate_limited");
 
   const ctx = await context(body.lang);
+  signal?.throwIfAborted();
   const question = body.messages[body.messages.length - 1]?.content ?? "";
   const ids = mode === "offtopic" ? [] : related(question, ctx);
   if (!ids.length) {
@@ -98,12 +100,13 @@ export async function* mockChat(body: { lang: Lang; messages: ChatMessage[] }, m
     .flatMap((id) => ctx.answers[id].links)
     .filter((l) => /^\/(ja\/)?projects\//.test(l.href) && !seen.has(l.href) && !!seen.add(l.href))
     .slice(0, 2);
-  yield { type: "meta", mode: "llm", voice: false, sources, related: ids.slice(0, 3) };
+  yield { type: "meta", mode: "llm", sources, related: ids.slice(0, 3), voice: false };
   // Keep the curated answer's tags, so the mock exercises the same events as a real reply.
   const text = top.text.replace(/^((?:\[(?:act|emo):[^\]]+\])*)/, (tags) => `${tags}${prefix[body.lang]}`);
   const chars = Array.from(text);
   const step = mode === "slow" ? 2 : 6;
   for (let i = 0; i < chars.length; i += step) {
+    signal?.throwIfAborted();
     if (mode === "cut" && i > chars.length / 2) {
       yield { type: "error", code: "interrupted" };
       break;

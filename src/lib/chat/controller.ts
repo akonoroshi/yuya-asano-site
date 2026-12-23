@@ -131,8 +131,10 @@ export class ChatController {
   private workerReady: Promise<boolean> | null = null;
   private pending = new Map<number, (r: RouteResult) => void>();
   private nextId = 1;
-  /** The LLM request in flight, until its first text arrives (only then can it be retracted). */
-  private inflight: { abort: AbortController; question: string; retracted: boolean; filler: boolean } | null = null;
+  private inflight: {
+    abort: AbortController; question: string; answering: boolean; retracted: boolean; filler: boolean;
+  } | null = null;
+  private replyAbort: AbortController | null = null;
   /** Shino's voice is on: captions follow the audio (pacer.ts) instead of typing at a fixed speed. */
   private voiceCaptions = false;
 
@@ -315,7 +317,7 @@ export class ChatController {
    * With voice on, a pacer that reveals the caption as the voice player reports each unit
    * (voice:unit, voice:stopped). Null when voice is off or the visitor prefers reduced motion.
    */
-  private startPacing(reveal: (pos: number) => void): CaptionPacer | null {
+  private startPacing(reveal: (pos: number) => void, signal: AbortSignal): CaptionPacer | null {
     if (!this.voiceCaptions || reducedMotion() || typeof window === "undefined" || !window.addEventListener) return null;
     const pacer = new CaptionPacer(this.lang, reveal);
     const onUnit = (e: Event) => {
@@ -324,6 +326,7 @@ export class ChatController {
       if (d.skipped) pacer.unitSkipped(d.text, d.kind);
       else pacer.unitStarted(d.text, typeof d.ms === "number" ? d.ms : 0, d.kind, d.elapsed);
     };
+    const onAbort = () => pacer.dispose();
     const onStop = () => pacer.stop();
     window.addEventListener("voice:unit", onUnit);
     window.addEventListener("voice:stopped", onStop);
@@ -333,7 +336,10 @@ export class ChatController {
       dispose();
       window.removeEventListener("voice:unit", onUnit);
       window.removeEventListener("voice:stopped", onStop);
+      signal.removeEventListener("abort", onAbort);
     };
+    signal.addEventListener("abort", onAbort, { once: true });
+    if (signal.aborted) pacer.dispose();
     return pacer;
   }
 
@@ -344,10 +350,15 @@ export class ChatController {
    */
   retractPending(): string | null {
     const f = this.inflight;
-    if (!f || f.retracted) return null;
+    if (!f || f.answering || f.abort.signal.aborted) return null;
     f.retracted = true;
     f.abort.abort();
     return f.question;
+  }
+
+  /** Keep the visible part of the reply and cancel its remaining text and speech. */
+  interruptReply() {
+    this.replyAbort?.abort();
   }
 
   private async phonemeRoute(text: string): Promise<RouteResult> {
@@ -432,7 +443,7 @@ export class ChatController {
     this.logQuestion(this.strings.somethingElse);
     this.view.setChips([]);
     const r = this.view.startReply();
-    const reply = await this.reveal(r, this.vary("somethingElse", this.strings.somethingElseReply));
+    const { text: reply } = await this.reveal(r, this.vary("somethingElse", this.strings.somethingElseReply));
     r.finish();
     this.log.push({ role: "assistant", text: reply });
     this.setBusy(false);
@@ -453,8 +464,11 @@ export class ChatController {
    * Types a local (curated) reply out in small chunks, sending each tag to the character when the
    * text reaches it. Instant when the visitor prefers reduced motion. Returns the plain text.
    */
-  private async reveal(r: ReplyView, tagged: string): Promise<string> {
+  private async reveal(r: ReplyView, tagged: string): Promise<{ text: string; interrupted: boolean }> {
     const { text, tags } = parseTags(tagged);
+    const abort = new AbortController();
+    this.replyAbort = abort;
+    const { signal } = abort;
     emit("chat:reply-start", { text, tagged });
     let next = 0; // index of the next tag to send
     const sendUpTo = (pos: number) => {
@@ -465,30 +479,31 @@ export class ChatController {
       sendUpTo(pos - 1); // tags inside the new text fire just before it appears
       r.append(text.slice(shown, pos));
       shown = pos;
-    });
+    }, signal);
     if (pacer) {
       // With voice on, each sentence appears while it's spoken.
       pacer.update(text, true);
       await pacer.done;
-      sendUpTo(text.length);
     } else if (reducedMotion()) {
       sendUpTo(text.length);
       r.append(text);
+      shown = text.length;
     } else {
       // Positions count UTF-16 units, like the tag positions; chunks never split a character.
-      let pos = 0;
       const chars = Array.from(text);
-      for (let i = 0; i < chars.length; i += REVEAL_CHARS) {
+      for (let i = 0; i < chars.length && !signal.aborted; i += REVEAL_CHARS) {
         const chunk = chars.slice(i, i + REVEAL_CHARS).join("");
-        sendUpTo(pos + chunk.length - 1); // tags inside this chunk fire just before it appears
+        sendUpTo(shown + chunk.length - 1); // tags inside this chunk fire just before it appears
         r.append(chunk);
-        pos += chunk.length;
+        shown += chunk.length;
         await sleep(REVEAL_MS);
       }
-      sendUpTo(text.length); // tags at the very end, like [act:wait_user]
     }
-    emit("chat:reply-end", { text, tagged });
-    return text;
+    if (!signal.aborted) sendUpTo(text.length); // tags at the very end, like [act:wait_user]
+    this.replyAbort = null;
+    const visible = text.slice(0, shown);
+    emit("chat:reply-end", { text: visible, tagged: signal.aborted ? visible : tagged });
+    return { text: visible, interrupted: signal.aborted };
   }
 
   private async answerFaq(id: string, userText: string) {
@@ -504,13 +519,17 @@ export class ChatController {
       : repeated
         ? `${this.vary("repeat", this.strings.repeatLeadIn)}${this.lang === "ja" ? "" : " "}${ans.text}`
         : ans.text;
-    this.answered.add(id);
     this.view.setChips([]);
     const r = this.view.startReply();
-    const text = await this.reveal(r, tagged);
-    r.finish({ links: ans.links });
-    this.history.push({ role: "user", content: userText }, { role: "assistant", content: stripTags(ans.text) });
-    this.log.push({ role: "assistant", text, links: ans.links });
+    const { text, interrupted } = await this.reveal(r, tagged);
+    if (!interrupted) this.answered.add(id);
+    const links = interrupted ? undefined : ans.links;
+    r.finish({ links });
+    if (text.trim()) {
+      const content = interrupted ? text.trim() : stripTags(ans.text);
+      this.history.push({ role: "user", content: userText }, { role: "assistant", content });
+    }
+    this.log.push({ role: "assistant", text, links });
     this.setBusy(false);
     // Thanks and "cool" usually mean "keep going": the visitor keeps the chips they had. Other
     // answers outside the tree (greetings, farewells, "What can you do?") return to the start chips.
@@ -532,7 +551,7 @@ export class ChatController {
     this.view.setChips([]);
     const r = this.view.startReply();
     const template = this.vary("didYouMean", this.strings.didYouMean);
-    const prompt = await this.reveal(r, template.replace("{q}", ans.canonical.replace(/[?？]$/, "")));
+    const { text: prompt } = await this.reveal(r, template.replace("{q}", ans.canonical.replace(/[?？]$/, "")));
     r.finish();
     this.log.push({ role: "assistant", text: prompt });
     this.setBusy(false);
@@ -548,8 +567,11 @@ export class ChatController {
     this.view.setChips([]);
     this.history.push({ role: "user", content: text });
     const a = this.view.startReply();
-    const inflight = { abort: new AbortController(), question: text, retracted: false, filler: false };
+    const inflight: NonNullable<ChatController["inflight"]> = {
+      abort: new AbortController(), question: text, answering: false, retracted: false, filler: false,
+    };
     this.inflight = inflight;
+    this.replyAbort = inflight.abort;
     const tags = new TagStream();
     let reply = "";
     let sources: Link[] = [];
@@ -557,6 +579,8 @@ export class ChatController {
     let failed = false;
     let errorText: string | undefined;
     let tagged = ""; // the raw reply with its tags, for chat:reply-end
+    let sentenceSpeech = false;
+    let audioStream = false;
     emit("chat:reply-start", {});
     // Curated answers are instant, so only an LLM answer gets a filler. It's a placeholder in
     // the caption (and a cue for the voice player), never part of the reply or the history;
@@ -576,7 +600,7 @@ export class ChatController {
       while (pending.length && pending[0].at <= pos - 1) emitTag(pending.shift()!);
       a.append(reply.slice(shown, pos));
       shown = pos;
-    });
+    }, inflight.abort.signal);
     const write = (chunk: { text: string; tags: Tag[] }) => {
       if (pacer) {
         pending.push(...chunk.tags);
@@ -599,12 +623,10 @@ export class ChatController {
       pacer.stop();
       pending.splice(0).forEach(emitTag);
     };
-    let sentenceSpeech = false;
-    let audioStream = false;
     try {
-      for await (const ev of streamChat({ lang: this.lang, messages: this.history.slice(-HISTORY_SENT) }, inflight.abort.signal)) {
-        if (inflight.retracted) break;
-        if (ev.type === "delta" && this.inflight === inflight) this.inflight = null; // answering now: too late to retract
+      const signal = inflight.abort.signal;
+      for await (const ev of streamChat({ lang: this.lang, messages: this.history.slice(-HISTORY_SENT) }, signal)) {
+        signal.throwIfAborted();
         if (ev.type === "meta") {
           sources = ev.sources ?? [];
           related = ev.related ?? [];
@@ -615,6 +637,7 @@ export class ChatController {
           if (ev.voice === false) pacer?.stop();
         }
         else if (ev.type === "delta") {
+          inflight.answering = true;
           tagged += ev.text;
           write(tags.push(ev.text));
         }
@@ -630,11 +653,12 @@ export class ChatController {
           emit("chat:reply-error", { text: errorText });
         }
       }
-      if (inflight.retracted) throw new Retracted();
+      signal.throwIfAborted();
       write(tags.flush());
       if (pacer) {
         pacer.update(reply, true);
         await pacer.done; // the caption finishes with the voice
+        signal.throwIfAborted();
         pending.splice(0).forEach(emitTag);
       }
       if (!failed) a.finish({ sources });
@@ -644,13 +668,20 @@ export class ChatController {
         return this.finishRetracted(inflight);
       }
       failed = true;
-      errorText = this.strings.errors[e instanceof ChatApiError ? e.code : "unavailable"];
-      showAll();
-      if (pacer) pacer.update(reply, true);
-      a.fail(errorText);
-      emit("chat:reply-error", { text: errorText });
+      if (inflight.abort.signal.aborted) {
+        if (pacer) reply = reply.slice(0, shown);
+        tagged = reply;
+        a.finish();
+      } else {
+        errorText = this.strings.errors[e instanceof ChatApiError ? e.code : "unavailable"];
+        showAll();
+        if (pacer) pacer.update(reply, true);
+        a.fail(errorText);
+        emit("chat:reply-error", { text: errorText });
+      }
     } finally {
       if (this.inflight === inflight) this.inflight = null;
+      if (this.replyAbort === inflight.abort) this.replyAbort = null;
     }
     if (!inflight.retracted) {
       emit("chat:reply-end", { text: reply, tagged });
@@ -659,7 +690,7 @@ export class ChatController {
       this.log.push({ role: "assistant", text: reply.trim(), sources: failed ? undefined : sources, error: errorText });
       this.setBusy(false);
       // The topic of an LLM answer is the most related curated answer that is a chip topic.
-      const topic = related.find((id) => this.ctx?.answers[id]?.chip) ?? null;
+      const topic = inflight.abort.signal.aborted ? null : related.find((id) => this.ctx?.answers[id]?.chip) ?? null;
       // With no related topic (off-topic, or nothing curated is close), only "Something else".
       this.showChips(topic ? { kind: "topic", id: topic, includeTopic: true } : { kind: "only-else" });
     }
@@ -684,8 +715,6 @@ export class ChatController {
     this.view.setBusy(b);
   }
 }
-
-class Retracted extends Error {}
 
 function timeout<T>(ms: number, value: T): Promise<T> {
   return new Promise((r) => setTimeout(() => r(value), ms));

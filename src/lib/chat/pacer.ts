@@ -118,6 +118,7 @@ export class CaptionPacer {
   dispose() {
     this.cancel?.();
     this.cancel = null;
+    this.resolveDone();
   }
 
   private find(unit: string): number {
@@ -188,7 +189,6 @@ export class CaptionPacer {
       this.show(this.text.length);
       if (this.shown >= this.text.length || !this.text) {
         this.dispose();
-        this.resolveDone();
       }
     }
   }

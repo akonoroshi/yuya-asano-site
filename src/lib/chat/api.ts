@@ -23,7 +23,7 @@ export async function* streamChat(
     const mock = await import("./mock.ts");
     const mode = mock.mockMode();
     if (mode) {
-      yield* mock.mockChat(body, mode);
+      yield* mock.mockChat(body, mode, signal);
       return;
     }
   }
@@ -43,18 +43,29 @@ export async function* streamChat(
     throw new ChatApiError(data.error ?? "unavailable");
   }
   const reader = res.body.pipeThrough(new TextDecoderStream()).getReader();
+  const cancel = () => void reader.cancel().catch(() => {});
+  signal?.addEventListener("abort", cancel, { once: true });
   let buf = "";
-  for (;;) {
-    const { value, done } = await reader.read();
-    if (done) break;
-    buf += value;
-    let cut: number;
-    while ((cut = buf.indexOf("\n\n")) >= 0) {
-      const block = buf.slice(0, cut);
-      buf = buf.slice(cut + 2);
-      for (const line of block.split("\n")) {
-        if (line.startsWith("data: ")) yield JSON.parse(line.slice(6)) as ServerEvent;
+  try {
+    for (;;) {
+      signal?.throwIfAborted();
+      const { value, done } = await reader.read();
+      signal?.throwIfAborted();
+      if (done) break;
+      buf += value;
+      let cut: number;
+      while ((cut = buf.indexOf("\n\n")) >= 0) {
+        const block = buf.slice(0, cut);
+        buf = buf.slice(cut + 2);
+        for (const line of block.split("\n")) {
+          signal?.throwIfAborted();
+          if (line.startsWith("data: ")) yield JSON.parse(line.slice(6)) as ServerEvent;
+        }
       }
     }
+  } finally {
+    signal?.removeEventListener("abort", cancel);
+    cancel();
+    reader.releaseLock();
   }
 }

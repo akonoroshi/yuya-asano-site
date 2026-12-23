@@ -243,3 +243,85 @@ test("conversation mode accepts a spoken response to an ASR correction", async (
     { role: "assistant", content: answer },
   ]);
 });
+
+for (const scripted of [false, true]) {
+  test(`an interrupted ${scripted ? "scripted" : "generated"} reply releases the next turn without revealing queued text`, async (t) => {
+    const question = "Tell me about the first project";
+    const spoken = "Here is the first sentence.";
+    const queued = "This sentence has not played.";
+    const nextQuestion = "Can you explain a different project?";
+    const ctx: ChatContext = {
+      lang: "en", version: "test", start: [], pages: {},
+      entries: [],
+      answers: {
+        first: { canonical: question, text: `${spoken} ${queued}`, parents: [], children: [], alternatives: [], links: [] },
+      },
+      phrases: [], termReadings: {},
+    };
+    storage.clear();
+    t.mock.method(globalThis, "matchMedia", () => ({ matches: false }));
+    let requestSignal: AbortSignal | null | undefined;
+    let streamCancelled = false;
+    let nextMessages: { role: string; content: string }[] = [];
+    const frame = (event: object) => `data: ${JSON.stringify(event)}\n\n`;
+    t.mock.method(globalThis, "fetch", async (input: RequestInfo | URL, init?: RequestInit) => {
+      if (input === "/chat/context.en.json") return Response.json(ctx);
+      assert.equal(input, "/api/chat");
+      const messages = JSON.parse(String(init?.body)).messages;
+      if (messages.at(-1).content === nextQuestion) {
+        nextMessages = messages;
+        return new Response(frame({ type: "meta", voice: false }) + frame({ type: "delta", text: "The follow-up reply." }));
+      }
+      requestSignal = init?.signal;
+      return new Response(new ReadableStream({
+        start(stream) {
+          const events = [
+            { type: "meta", voice: true },
+            { type: "delta", text: `${spoken} ${queued}` },
+            { type: "say", text: spoken, exp: 1, sig: "test" },
+          ];
+          stream.enqueue(new TextEncoder().encode(events.map(frame).join("")));
+        },
+        cancel() { streamCancelled = true; },
+      }));
+    });
+
+    const replies: string[] = [];
+    let captionStarted!: () => void;
+    const started = new Promise<void>((resolve) => { captionStarted = resolve; });
+    const controller = new ChatController("en", {
+      showQuestion() {},
+      startReply() {
+        const i = replies.push("") - 1;
+        return { append(text) { replies[i] += text; captionStarted(); }, finish() {}, fail: assert.fail };
+      },
+      setChips() {},
+      setBusy() {},
+    }, chatStrings.en);
+    await controller.load();
+    controller.setVoiceCaptions(true);
+    const startAudio = () => window.dispatchEvent(new CustomEvent("voice:unit", {
+      detail: { text: spoken, ms: 1000, kind: scripted ? undefined : "live", elapsed: () => 500 },
+    }));
+    const onSay = () => startAudio();
+    window.addEventListener("chat:say", onSay, { once: true });
+    t.after(() => window.removeEventListener("chat:say", onSay));
+
+    const first = controller.ask(question, scripted ? { source: "chip", faqId: "first" } : { source: "typed" });
+    if (scripted) startAudio();
+    await started;
+    controller.interruptReply();
+    window.dispatchEvent(new Event("voice:stopped"));
+    await first;
+    assert.ok(!controller.isBusy());
+    assert.ok(replies[0].length > 0 && spoken.startsWith(replies[0]));
+    if (!scripted) {
+      assert.ok(requestSignal?.aborted);
+      assert.ok(streamCancelled);
+    }
+
+    await controller.ask(nextQuestion, { source: "typed" });
+    assert.deepEqual(nextMessages.map(({ content }) => content), [question, replies[0].trim(), nextQuestion]);
+    assert.equal(replies[1], "The follow-up reply.");
+  });
+}

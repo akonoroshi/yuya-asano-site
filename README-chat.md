@@ -162,11 +162,12 @@ dropped, so nothing lands on her answer.
 and falls back to the browser's default echo cancellation. Recognition uses that track where
 supported. During playback and briefly afterward, recognition results that match recent spoken
 audio are filtered. Microphone-based turn detection and listening cues resume when playback ends.
-An interruption (`voice:barge-in`) requires a final result, a stable phrase,
+During playback, an interruption (`voice:barge-in`) requires a final result, a stable phrase,
 or a command like "wait" or 「ちょっと待って」. Background sounds, "mm-hmm", and 「うん」 are
-ignored. A question asked while she's busy waits and is sent when she finishes. If there are
-several, the latest wins. With her voice off, the original 0.5 s speech threshold or a recognized
-word can interrupt while her reply is being written out.
+ignored. During a silent part of the reply, a recognized word or 0.5 s of speech can interrupt.
+Both scripted and generated replies stop the audio and caption at an interruption.
+Generated replies also cancel the incoming answer stream. A follow-up goes through when the
+visitor finishes speaking. A standalone stop command ends the reply and leaves the microphone on.
 
 **Her voice.** Shino speaks with Kokoro (English) and VOICEVOX (Japanese): curated lines from
 pre-recorded clips, LLM replies sentence by sentence from the TTS server. Off until the visitor

@@ -353,6 +353,7 @@ const voiceCredit = lang === "ja" ? voices.ja.credit : "";
 
     /* ---------- Shino's voice (voice.ts): off until the Voice button or a voice conversation ---------- */
     const stage = root.closest("[data-chat-stage]") ?? document;
+    window.addEventListener("voice:barge-in", () => controller.interruptReply());
     const player = new VoicePlayer(lang);
     const voiceBtn = stage.querySelector<HTMLButtonElement>("[data-chat-voice-toggle]");
     // The opening line is still the caption: nothing has been asked or restored yet.
@@ -565,14 +566,10 @@ const voiceCredit = lang === "ja" ? voices.ja.credit : "";
       /* ----- Conversation: always on, sent when the visitor finishes speaking ----- */
       let prefix: string | null = null; // a question taken back because the visitor kept going
       let queued: string[] | null = null; // a turn finished while Shino was still answering
-      // True while Shino's voice is on: then she "speaks" only while audio plays.
-      let voicePlayer = player.enabled;
-      let voiceSpeaking = false;
+      let replying = false;
+      let audible = false;
       const playback = new PlaybackEcho(lang);
-      window.addEventListener("character:voice-state", (e) => {
-        voicePlayer = !!(e as CustomEvent<{ enabled: boolean }>).detail?.enabled;
-        conv?.setSpeaking(voiceSpeaking || (!voicePlayer && controller.isBusy()), voiceSpeaking);
-      });
+      const syncSpeaking = () => conv?.setSpeaking(replying || audible, audible);
 
       // Live words go in the "You asked" line, so the input stays free for typing.
       const showLive = (text: string) => {
@@ -607,24 +604,31 @@ const voiceCredit = lang === "ja" ? voices.ja.credit : "";
         submitVoice([p]);
       };
 
-      // With voice off, Shino "speaks" while her reply is being written out. With voice on, the
-      // voice player's character:speech-start/-end take over (voice.ts).
-      window.addEventListener("chat:reply-start", () => !voicePlayer && conv?.setSpeaking(true));
-      window.addEventListener("chat:reply-end", () => !voicePlayer && conv?.setSpeaking(false));
-      window.addEventListener("character:speech-start", () => {
-        voicePlayer = true;
-        voiceSpeaking = true;
-        conv?.setSpeaking(true, true);
+      // A reply can be interrupted during generation, playback, or the wait between audio units.
+      // Only an audible unit needs the additional protection against speaker echo.
+      window.addEventListener("chat:reply-start", () => {
+        replying = true;
+        syncSpeaking();
+      });
+      window.addEventListener("chat:reply-end", () => {
+        replying = false;
+        syncSpeaking();
       });
       window.addEventListener("voice:unit", (e) => {
-        const { text, ms, skipped } = (e as CustomEvent<{ text: string; ms: number; skipped?: boolean }>).detail;
-        if (!skipped) playback.start(text, ms, performance.now());
+        const { text, skipped } = (e as CustomEvent<{ text: string; skipped?: boolean }>).detail;
+        if (skipped) return;
+        playback.start(text, Infinity, performance.now());
+        audible = true;
+        syncSpeaking();
       });
-      window.addEventListener("character:speech-end", () => {
-        voiceSpeaking = false;
+      const endPlayback = () => {
+        if (!audible) return;
+        audible = false;
         playback.end(performance.now());
-        conv?.setSpeaking(false);
-      });
+        syncSpeaking();
+      };
+      window.addEventListener("voice:unit-end", endPlayback);
+      window.addEventListener("character:speech-end", endPlayback);
       // A spoken backchannel isn't playback of a reply: the visitor's turn goes on, and only its
       // words are kept out of the transcript (backchannel.ts).
       window.addEventListener("voice:backchannel-played", (e) => {
@@ -667,7 +671,7 @@ const voiceCredit = lang === "ja" ? voices.ja.credit : "";
         try {
           await listener.start();
           if (listener.isActive) {
-            listener.setSpeaking(voiceSpeaking || (!voicePlayer && controller.isBusy()), voiceSpeaking);
+            syncSpeaking();
             setStatus(s.listeningNote);
           }
         } catch (e) {

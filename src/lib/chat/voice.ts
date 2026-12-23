@@ -345,6 +345,8 @@ export class VoicePlayer {
         if (!(await this.play(seg, buffer, gen))) return;
         lastStreamEnd = null;
       }
+      if (gen !== this.gen) return;
+      emit("voice:unit-end");
       lastEndedAt = performance.now();
     }
     if (gen === this.gen) {

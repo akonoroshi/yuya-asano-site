@@ -199,8 +199,8 @@ export class ConversationListener {
     if (on === this.shinoSpeaking) return;
     this.shinoSpeaking = on;
     this.bargedThisSpeech = false;
+    this.lastActivityAt = performance.now();
     if (on) {
-      this.lastActivityAt = performance.now();
       this.lowPitch.cancel(); // no nod due while she talks
     }
   }
@@ -363,12 +363,17 @@ export class ConversationListener {
       ? isBargeIn(0, text, this.lang) && [...this.carry, ...this.segments].some((s) => s.alts.length &&
         (s.final || s.stable || STOP_PHRASES[this.lang].has(s.recognized)) && isBargeIn(0, s.alts[0], this.lang))
       : isBargeIn(this.spokenMs + speakingNow, text, this.lang);
+    const interrupting = this.shinoSpeaking && !this.bargedThisSpeech &&
+      (duringPlayback ? talking : isBargeIn(speakingNow, text, this.lang));
+    if (interrupting && (duringPlayback || STOP_PHRASES[this.lang].has(echoText(text, this.lang)))) {
+      // Audible interruptions and stop commands cancel the reply instead of taking back the question.
+      this.talkingSignalled = true;
+    }
     if (this.inTurn && !this.talkingSignalled && talking) {
       this.talkingSignalled = true;
       this.h.onUserTalking();
     }
-    if (this.shinoSpeaking && !this.bargedThisSpeech &&
-      (duringPlayback ? talking : isBargeIn(speakingNow, text, this.lang))) {
+    if (interrupting) {
       this.bargedThisSpeech = true;
       emit("voice:barge-in");
     }
@@ -411,10 +416,11 @@ export class ConversationListener {
     this.resetTurn();
     this.h.onInterim("");
     const top = alternatives[0] ?? "";
+    const stopCommand = overShino && STOP_PHRASES[this.lang].has(echoText(top, this.lang));
     const shortReply = isHesitation(top, this.lang) || (overShino && isBackchannel(top, this.lang));
     const confirmation = shortReply && this.h.isAwaitingConfirmation?.()
       && alternatives.some((text) => parseConfirm(text, this.lang) !== null);
-    if (!top || (shortReply && !confirmation)) {
+    if (!top || stopCommand || (shortReply && !confirmation)) {
       this.h.onTurnDropped();
       return;
     }
