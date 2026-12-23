@@ -38,6 +38,17 @@ test("streamed tags split across chunks are held back and positioned across chun
   assert.deepEqual(t.push("at]More"), { text: "More", tags: [{ kind: "act", name: "beat", at: 13 }] });
 });
 
+test("generated captions drop a bare beat at every chunk boundary", () => {
+  const tagged = "First.[beat][act:beat] Next [1].";
+  for (let split = 0; split <= tagged.length; split++) {
+    const stream = new TagStream();
+    const parts = [stream.push(tagged.slice(0, split)), stream.push(tagged.slice(split)), stream.flush()];
+    assert.equal(parts.map(({ text }) => text).join(""), "First. Next [1].");
+    assert.deepEqual(parts.flatMap(({ tags }) => tags), [{ kind: "act", name: "beat", at: 6 }]);
+  }
+  assert.equal(stripTags(tagged), "First.[beat] Next [1].");
+});
+
 for (const gesture of ["material_reference", "palms_together"] as const) {
   test(`curated replies can hold and release ${gesture} at text positions`, () => {
     const tagged = `[act:${gesture}_start]お願いします。[act:${gesture}_release]`;
