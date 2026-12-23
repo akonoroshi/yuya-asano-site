@@ -452,13 +452,8 @@ export class VoicePlayer {
     src.connect(this.analyser!);
     this.source = src;
     await new Promise<void>((resolve) => {
-      const verify = kind === "aside" && new URLSearchParams(location.search).has("verifyFallbackPlayback");
-      src.onended = () => {
-        if (verify) console.info("[fallback voice probe] ended", text);
-        resolve();
-      };
+      src.onended = () => resolve();
       src.start();
-      if (verify) console.info("[fallback voice probe] started", text, buffer.duration);
       emit("voice:unit", { text, ms: buffer.duration * 1000, kind });
     });
     if (this.source === src) this.source = null;

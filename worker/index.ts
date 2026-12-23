@@ -85,20 +85,6 @@ async function chat(req: Request, env: ChatEnv, ctx: ExecutionContext, url: URL)
   if (typeof parsed === "string") return json(parsed === "too_long" ? 413 : 400, parsed);
   const { lang, messages } = parsed;
   if (await rateLimited(req, env)) return json(429, "rate_limited");
-  const probeInput = /^Dev fallback probe (quota|budget|drop) ([a-f0-9]{40})$/.exec(messages.at(-1)!.content);
-  let fallbackProbe: string | undefined;
-  if (probeInput && env.FALLBACK_PROBE_HASH) {
-    const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(probeInput[2]));
-    const hash = Array.from(new Uint8Array(digest), n => n.toString(16).padStart(2, "0")).join("");
-    if (hash === env.FALLBACK_PROBE_HASH) {
-      fallbackProbe = probeInput[1];
-      messages.splice(0, messages.length, {
-        role: "user",
-        content: "What percentages of utterances and dialogues in the contextual ASR paper had recognition errors?",
-      });
-    }
-  }
-
 
   // Retrieval query: the question plus the previous one, so follow-ups like
   // "how did you evaluate it?" keep their subject without an LLM rewrite.
@@ -186,7 +172,6 @@ async function chat(req: Request, env: ChatEnv, ctx: ExecutionContext, url: URL)
         for (const candidate of geminiModels) {
           model = candidate.id;
           try {
-            if (fallbackProbe) throw new Error("Dev probe: Gemini 503");
             for await (const t of gemini(env, system, messages, candidate)) await write(t);
             break;
           } catch (e) {
@@ -199,22 +184,20 @@ async function chat(req: Request, env: ChatEnv, ctx: ExecutionContext, url: URL)
         if (!answer) {
           provider = "workers-ai";
           model = env.FALLBACK_MODEL;
-          if (fallbackProbe === "budget" || !(await budget.take("fallback", Number(env.DAILY_FALLBACK_LIMIT)))) throw new Error("fallback budget spent");
-          if (fallbackProbe === "quota") throw new Error("Dev probe: Workers AI 429 usage limit");
-          if (fallbackProbe === "drop") throw new Error("Dev probe: Workers AI 503");
+          if (!(await budget.take("fallback", Number(env.DAILY_FALLBACK_LIMIT)))) throw new Error("fallback budget spent");
           for await (const t of workersAi(env, system, messages)) await write(t);
         }
         if (!answer) throw new Error("empty answer");
       } catch (e) {
         failure = String(e);
-        if (fallbackProbe !== "drop") await send({ type: "error", code: answer ? "interrupted" : "unavailable" }).catch(() => {});
+        await send({ type: "error", code: answer ? "interrupted" : "unavailable" }).catch(() => {});
       } finally {
         for (const ev of await say.flush().catch(() => [])) await send(ev).catch(() => {});
-        if (fallbackProbe !== "drop") await send({ type: "done" }).catch(() => {});
+        await send({ type: "done" }).catch(() => {});
         await writer.close().catch(() => {});
         // Questions that reached the LLM: review these and move frequent ones into faq.ts.
         const rr = reranked.ok ? { rerank: "voyage", rerankMs: reranked.ms, rerankTokens: reranked.tokens } : { rerank: reranked.reason, rerankMs: reranked.ms };
-        log({ event: "chat_llm", lang, question, topScore, ...rr, provider, model, sources: sources.map((s) => s.href), answer, failure, geminiFailures, fallbackProbe });
+        log({ event: "chat_llm", lang, question, topScore, ...rr, provider, model, sources: sources.map((s) => s.href), answer, failure, geminiFailures });
       }
     })(),
   );

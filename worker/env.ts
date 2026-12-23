@@ -16,7 +16,6 @@ export interface ChatEnv {
   GEMINI_THINKING_LEVEL: string; // "" to leave the model default
   GEMINI_FIRST_TEXT_TIMEOUT_MS?: string;
   GEMINI_FALLBACK_MODEL?: string;
-  FALLBACK_PROBE_HASH?: string;
   FALLBACK_MODEL: string;
   EMBED_MODEL: string;
   DAILY_LLM_LIMIT: string;
