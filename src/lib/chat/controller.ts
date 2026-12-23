@@ -10,6 +10,7 @@ import { ChatApiError, streamChat } from "./api.ts";
 import { parseTags, stripTags, TagStream, type Tag } from "./tags.ts";
 import { routeContain, routeFuzzy, type RouteInput } from "./route.ts";
 import { CaptionPacer } from "./pacer.ts";
+import { speechUnits } from "./speech.ts";
 import { isSomethingElse, parseConfirm, type ConfirmRole } from "./turn.ts";
 import type { WorkerRequest, WorkerResponse } from "./phoneme.worker.ts";
 import type { ApiErrorCode, ChatContext, ChatMessage, Lang, Link, RouteResult } from "./types.ts";
@@ -57,8 +58,8 @@ export interface ChatStrings {
 
 type WaitingLineOptions = {
   handsFree?: boolean;
-  /** The hands-free turn already requested a waiting line before being retracted. */
-  waitingLineRequested?: boolean;
+  /** The hands-free turn already started playing a waiting line before being retracted. */
+  waitingLineStarted?: boolean;
 };
 
 export type AskOptions =
@@ -138,7 +139,7 @@ export class ChatController {
   private pending = new Map<number, (r: RouteResult) => void>();
   private nextId = 1;
   private inflight: {
-    abort: AbortController; question: string; answering: boolean; retracted: boolean; filler: boolean;
+    abort: AbortController; question: string; answering: boolean; retracted: boolean; filler: boolean; waitingLineStarted: boolean;
   } | null = null;
   private replyAbort: AbortController | null = null;
   /** Shino's voice is on: captions follow the audio (pacer.ts) instead of typing at a fixed speed. */
@@ -359,8 +360,9 @@ export class ChatController {
     const f = this.inflight;
     if (!f || f.answering || f.abort.signal.aborted) return null;
     f.retracted = true;
+    if (f.filler) emit("chat:filler-cancel");
     f.abort.abort();
-    return { question: f.question, waitingLineRequested: f.filler };
+    return { question: f.question, waitingLineStarted: f.waitingLineStarted };
   }
 
   /** Keep the visible part of the reply and cancel its remaining text and speech. */
@@ -568,14 +570,14 @@ export class ChatController {
     this.view.setChips(choices);
   }
 
-  private async askLlm(text: string, { handsFree, waitingLineRequested = false }: WaitingLineOptions = {}) {
+  private async askLlm(text: string, { handsFree, waitingLineStarted = false }: WaitingLineOptions = {}) {
     if (this.busy) return;
     this.setBusy(true);
     this.view.setChips([]);
     this.history.push({ role: "user", content: text });
     const a = this.view.startReply();
     const inflight: NonNullable<ChatController["inflight"]> = {
-      abort: new AbortController(), question: text, answering: false, retracted: false, filler: waitingLineRequested,
+      abort: new AbortController(), question: text, answering: false, retracted: false, filler: false, waitingLineStarted,
     };
     this.inflight = inflight;
     this.replyAbort = inflight.abort;
@@ -593,8 +595,15 @@ export class ChatController {
     // the caption (and a cue for the voice player), never part of the reply or the history;
     // the system prompt tells the LLM not to open with one of its own.
     const fillers = this.strings.fillers ?? [];
-    if (!waitingLineRequested && (this.voiceCaptions || handsFree) && fillers.length) {
+    let onWaitingAudio: ((e: Event) => void) | undefined;
+    if (!waitingLineStarted && (this.voiceCaptions || handsFree) && fillers.length) {
       const line = this.vary("filler", fillers);
+      const units = speechUnits(this.lang, line);
+      onWaitingAudio = (e) => {
+        const { text, skipped, kind } = (e as CustomEvent<{ text: string; skipped?: boolean; kind?: string }>).detail;
+        if (!skipped && kind === "aside" && units.includes(text)) inflight.waitingLineStarted = true;
+      };
+      window.addEventListener("voice:unit", onWaitingAudio);
       inflight.filler = true;
       a.hint?.(line);
       emit("chat:filler", { text: line });
@@ -687,6 +696,7 @@ export class ChatController {
         emit("chat:reply-error", { text: errorText });
       }
     } finally {
+      if (onWaitingAudio) window.removeEventListener("voice:unit", onWaitingAudio);
       if (this.inflight === inflight) this.inflight = null;
       if (this.replyAbort === inflight.abort) this.replyAbort = null;
     }
@@ -704,8 +714,7 @@ export class ChatController {
   }
 
   /** Undoes a retracted question: as if it had never been asked. */
-  private finishRetracted(f: { question: string; filler: boolean }) {
-    if (f.filler) emit("chat:filler-cancel");
+  private finishRetracted(f: { question: string }) {
     emit("chat:reply-end", { text: "", tagged: "" }); // closes the chat:reply-start bracket
     const last = this.history[this.history.length - 1];
     if (last?.role === "user" && last.content === f.question) this.history.pop();

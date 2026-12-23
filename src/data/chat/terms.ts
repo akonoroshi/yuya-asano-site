@@ -25,6 +25,7 @@ export const terms: Term[] = [
   { text: "LLMs", en: "EH L EH L EH M Z", ja: "エルエルエムズ", bias: false },
   { text: "ASR", en: "EY EH S AA R", ja: "エーエスアール" },
   { text: "EMNLP", en: "IY EH M EH N EH L P IY", ja: "イーエムエヌエルピー" },
+  { text: "SIGDIAL", en: "S IH G D AY AH L" },
   { text: "COLING", en: "K OW L IH NG", ja: "コーリング" },
   { text: "ETS", en: "IY T IY EH S", ja: "イーティーエス" },
   { text: "VRM", en: "V IY AA R EH M", ja: "ブイアールエム" },

@@ -12,12 +12,15 @@ import type { Lang } from "./types.ts";
 const EN_YUYA =
   /(?<!\bthank\s)(?<!\bthanks\s)\b(?:you|yu|yoo)[\s-]*(?:yeah|yea|yah|ya|yuh)\b|\b(?:youya|yuyah|yooya|yoya)\b/gi;
 
+// The conference name can sound like "sick day". Require a year to keep ordinary uses intact.
+const EN_SIGDIAL = /\bsick[\s-]+day(?=\s+20\s*\d{2}\b)/gi;
+
 export function repairTranscript(text: string, lang: Lang): string {
   if (lang === "ja") {
     return text.replace(/佐野|浅尾|朝野|麻野|浅埜|朝尾/g, "浅野")
       .replace(/朝の(?=さん|氏|先生)/g, "浅野");
   }
-  return text.replace(EN_YUYA, "Yuya");
+  return text.replace(EN_YUYA, "Yuya").replace(EN_SIGDIAL, "SIGDIAL");
 }
 
 /** The same repair for a recognizer's alternatives, best first and without duplicates. */

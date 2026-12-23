@@ -126,62 +126,68 @@ for (const lang of ["en", "ja"] as const) {
   });
 }
 
-test("a retracted hands-free turn requests its waiting line only once", async (t) => {
-  const ctx: ChatContext = {
-    lang: "en", version: "test", start: [], pages: {},
-    entries: [], answers: {}, phrases: [], termReadings: {},
-  };
-  const firstQuestion = "What trade-offs did the researchers consider?";
-  const requested: string[] = [];
-  const waitingLines: string[] = [];
-  const onFiller = (event: Event) => {
-    waitingLines.push((event as CustomEvent<{ text: string }>).detail.text);
-  };
-  window.addEventListener("chat:filler", onFiller);
-  t.after(() => window.removeEventListener("chat:filler", onFiller));
-  storage.clear();
-  let requestStarted!: () => void;
-  const started = new Promise<void>((resolve) => { requestStarted = resolve; });
-  t.mock.method(globalThis, "fetch", async (input: RequestInfo | URL, init?: RequestInit) => {
-    if (input === "/chat/context.en.json") return Response.json(ctx);
-    assert.equal(input, "/api/chat");
-    requested.push(JSON.parse(String(init?.body)).messages.at(-1).content);
-    if (requested.length === 1) {
-      requestStarted();
-      return new Promise<Response>((_, reject) => {
-        init!.signal!.addEventListener("abort", () => reject(init!.signal!.reason), { once: true });
-      });
-    }
-    return new Response('data: {"type":"delta","text":"An LLM answer."}\n\ndata: {"type":"done"}\n\n');
+for (const played of [false, true]) {
+  test(`a hands-free retry ${played ? "skips a waiting line that started" : "keeps the waiting line if playback never started"}`, async (t) => {
+    const ctx: ChatContext = {
+      lang: "en", version: "test", start: [], pages: {},
+      entries: [], answers: {}, phrases: [], termReadings: {},
+    };
+    const firstQuestion = "Tell me about his SIGDIAL 20 22/5";
+    const waitingLine = "Let me see…";
+    const requested: string[] = [];
+    const waitingLines: string[] = [];
+    const onFiller = (event: Event) => {
+      waitingLines.push((event as CustomEvent<{ text: string }>).detail.text);
+    };
+    window.addEventListener("chat:filler", onFiller);
+    t.after(() => window.removeEventListener("chat:filler", onFiller));
+    storage.clear();
+    let requestStarted!: () => void;
+    const started = new Promise<void>((resolve) => { requestStarted = resolve; });
+    t.mock.method(globalThis, "fetch", async (input: RequestInfo | URL, init?: RequestInit) => {
+      if (input === "/chat/context.en.json") return Response.json(ctx);
+      assert.equal(input, "/api/chat");
+      requested.push(JSON.parse(String(init?.body)).messages.at(-1).content);
+      if (requested.length === 1) {
+        requestStarted();
+        return new Promise<Response>((_, reject) => {
+          init!.signal!.addEventListener("abort", () => reject(init!.signal!.reason), { once: true });
+        });
+      }
+      return new Response('data: {"type":"delta","text":"An LLM answer."}\n\ndata: {"type":"done"}\n\n');
+    });
+    const controller = new ChatController("en", {
+      showQuestion() {},
+      startReply() { return { append() {}, finish() {}, fail: assert.fail }; },
+      setChips() {},
+      setBusy() {},
+    }, { ...chatStrings.en, fillers: [waitingLine] });
+    t.mock.method(controller, "warmPhonemes", async () => false);
+    await controller.load();
+    controller.setVoiceCaptions(true);
+    const ask = (question: string, waitingLineStarted = false) => controller.ask(question, {
+      source: "voice", alternatives: [question], handsFree: true, waitingLineStarted,
+    });
+
+    const first = ask(firstQuestion);
+    await started;
+
+    window.dispatchEvent(new CustomEvent("voice:unit", {
+      detail: { text: waitingLine, kind: "aside", skipped: !played },
+    }));
+    const takenBack = controller.retractPending();
+    assert.deepEqual(takenBack, { question: firstQuestion, waitingLineStarted: played });
+    await first;
+
+    // Recognition can drop the continuation, in which case the site resends the same text.
+    await ask(takenBack!.question, takenBack!.waitingLineStarted);
+    assert.deepEqual(requested, [firstQuestion, firstQuestion]);
+    assert.equal(waitingLines.length, played ? 1 : 2);
+
+    await ask("How could those trade-offs be measured?");
+    assert.equal(waitingLines.length, played ? 2 : 3, "a separate turn still gets a waiting line");
   });
-  const controller = new ChatController("en", {
-    showQuestion() {},
-    startReply() { return { append() {}, finish() {}, fail: assert.fail }; },
-    setChips() {},
-    setBusy() {},
-  }, chatStrings.en);
-  t.mock.method(controller, "warmPhonemes", async () => false);
-  await controller.load();
-  controller.setVoiceCaptions(true);
-  const ask = (question: string, waitingLineRequested = false) => controller.ask(question, {
-    source: "voice", alternatives: [question], handsFree: true, waitingLineRequested,
-  });
-
-  const first = ask(firstQuestion);
-  await started;
-  const takenBack = controller.retractPending();
-  assert.deepEqual(takenBack, { question: firstQuestion, waitingLineRequested: true });
-  await first;
-
-  // Recognition can drop the continuation, in which case the site resends the same text.
-  await ask(takenBack!.question, takenBack!.waitingLineRequested);
-  assert.deepEqual(requested, [firstQuestion, firstQuestion]);
-  assert.equal(waitingLines.length, 1);
-
-  await ask("How could those trade-offs be measured?");
-  assert.equal(waitingLines.length, 2, "a separate turn still gets a waiting line");
-  assert.notEqual(waitingLines[0], waitingLines[1]);
-});
+}
 
 test("each voiced typed LLM turn gets a waiting line with no immediate repeats", async (t) => {
   const ctx: ChatContext = {

@@ -2,6 +2,14 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { repairAlternatives, repairTranscript } from "../../src/lib/chat/asr-repair.ts";
 
+test("repairs the SIGDIAL mishearing before a year without guessing the numbers", () => {
+  assert.equal(
+    repairTranscript("Tell me about his sick day 20 22/5", "en"),
+    "Tell me about his SIGDIAL 20 22/5",
+  );
+  assert.equal(repairTranscript("Tell me about his sick day", "en"), "Tell me about his sick day");
+});
+
 test("repairs the site's name in Japanese speech and deduplicates alternatives", () => {
   assert.equal(repairTranscript("佐野さんの研究について教えて", "ja"), "浅野さんの研究について教えて");
   assert.equal(repairTranscript("浅尾さんの研究について教えて", "ja"), "浅野さんの研究について教えて");

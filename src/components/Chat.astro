@@ -565,7 +565,7 @@ const voiceCredit = lang === "ja" ? voices.ja.credit : "";
 
       /* ----- Conversation: always on, sent when the visitor finishes speaking ----- */
       let prefix: ReturnType<ChatController["retractPending"]> = null;
-      let queued: { alternatives: string[]; waitingLineRequested: boolean } | null = null;
+      let queued: { alternatives: string[]; waitingLineStarted: boolean } | null = null;
       let replying = false;
       let audible = false;
       const playback = new PlaybackEcho(lang);
@@ -583,25 +583,25 @@ const voiceCredit = lang === "ja" ? voices.ja.credit : "";
           asked.hidden = !lastAsked;
         }
       };
-      const submitVoice = (alternatives: string[], waitingLineRequested = false) => {
+      const submitVoice = (alternatives: string[], waitingLineStarted = false) => {
         if (!alternatives.length) return;
         if (controller.isBusy()) {
-          queued = { alternatives, waitingLineRequested }; // the latest turn wins
+          queued = { alternatives, waitingLineStarted }; // the latest turn wins
           return;
         }
-        controller.ask(alternatives[0], { source: "voice", alternatives, handsFree: true, waitingLineRequested });
+        controller.ask(alternatives[0], { source: "voice", alternatives, handsFree: true, waitingLineStarted });
       };
       afterIdle = () => {
         if (!queued) return;
         const q = queued;
         queued = null;
-        submitVoice(q.alternatives, q.waitingLineRequested);
+        submitVoice(q.alternatives, q.waitingLineStarted);
       };
       const flushPrefix = () => {
         if (!prefix) return;
         const p = prefix;
         prefix = null;
-        submitVoice([p.question], p.waitingLineRequested);
+        submitVoice([p.question], p.waitingLineStarted);
       };
 
       // A reply can be interrupted during generation, playback, or the wait between audio units.
@@ -650,9 +650,9 @@ const voiceCredit = lang === "ja" ? voices.ja.credit : "";
           },
           onTurn(alternatives) {
             const merged = prefix ? prependToAlternatives(prefix.question, alternatives, lang) : alternatives;
-            const waitingLineRequested = prefix?.waitingLineRequested;
+            const waitingLineStarted = prefix?.waitingLineStarted;
             prefix = null;
-            submitVoice(merged, waitingLineRequested);
+            submitVoice(merged, waitingLineStarted);
           },
           onTurnDropped: flushPrefix,
           onStop(reason) {
