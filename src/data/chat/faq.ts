@@ -4,8 +4,8 @@
 //   2. Add frequent ones here, with a few hand-written phrasings per language.
 //   3. Run `npm run chat:paraphrase` to generate more phrasings, then review them in paraphrases.json.
 //
-// The first question in each language is the one shown in "Did you mean …?" and in the
-// "You asked" line when a chip is picked.
+// The first question in each language is shown in "You asked" when a topic chip is picked.
+// "Did you mean …?" quotes whichever phrasing matched.
 // Chips are a topic tree. `startChips` are the top-level topics shown before the first question.
 // After an answer, the chips go one level deeper (the topic's `children`); when a topic has no
 // unanswered children, they offer its unanswered siblings, then its parent's siblings, and so on.
@@ -65,6 +65,7 @@ export const pageChips: Record<string, string[]> = {
   "project:asr-correction": ["asr-rerank", "asr-sound", "asr-users"],
   "project:learning-companion": ["companion-teach", "companion-ik"],
   "project:student-solutions": ["emnlp-why", "emnlp-method"],
+  "project:shino": ["asr", "chat-cost", "chat-stack", "privacy"],
   publications: ["highlights", "asr", "emnlp", "pairs-lexical"],
 };
 
