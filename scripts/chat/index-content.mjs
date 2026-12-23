@@ -49,11 +49,14 @@ function frontmatter(src) {
 
 /** Markdown to plain text with headings kept (as "## Heading" lines), components and code dropped. */
 function plain(md) {
-  return md
+  const prose = md
     .replace(/^import .*$/gm, "")
-    .replace(/```[\s\S]*?```/g, "")
-    // Strip ordinary tags and components while retaining any literal angle brackets as text.
-    .replace(/<\/?[A-Za-z][^<>]*>|[<>]/g, (match) => match === "<" ? "＜" : match === ">" ? "＞" : "")
+    .replace(/```[\s\S]*?```/g, "");
+  // Convert text pieces independently so joining them cannot form a new HTML tag.
+  const text = prose.split(/<\/?[A-Za-z][^<>]*>/g)
+    .map((part) => part.replaceAll("<", "＜").replaceAll(">", "＞"))
+    .join("");
+  return text
     .replace(/!\[[^\]]*\]\([^)]*\)/g, "")
     .replace(/\[([^\]]+)\]\([^)]*\)/g, "$1")
     .replace(/[*_`]/g, "")
