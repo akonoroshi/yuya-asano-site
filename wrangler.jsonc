@@ -29,7 +29,7 @@
       "EMBED_MODEL": "@cf/baai/bge-m3",
       "OFFTOPIC_THRESHOLD": "0.45",
       "GEMINI_MODEL": "gemini-3.8-flash",
-      "GEMINI_THINKING_LEVEL": "minimal",
+      "GEMINI_THINKING_LEVEL": "low",
       "FALLBACK_MODEL": "@cf/meta/llama-3.3-70b-instruct-fp8-fast",
       "DAILY_LLM_LIMIT": "300",
       "DAILY_FALLBACK_LIMIT": "30",
