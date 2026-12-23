@@ -24,7 +24,9 @@ const automatic = process.argv.includes("--auto");
 const plan = process.argv.includes("--plan");
 const dryRun = process.argv.includes("--dry-run");
 const INDEX = process.env.VECTORIZE_INDEX ?? (automatic ? "site-chat-dev" : "site-chat");
-if (automatic && INDEX !== "site-chat-dev") fail("--auto targets site-chat-dev");
+if (automatic && INDEX !== "site-chat-dev" && INDEX !== "site-chat") {
+  fail("--auto requires site-chat-dev or site-chat");
+}
 if (plan && !automatic) fail("--plan requires --auto");
 if (!/^[a-z0-9-]+$/.test(INDEX)) fail("VECTORIZE_INDEX must use lowercase letters, digits, or hyphens");
 const EMBED_MODEL = "@cf/baai/bge-m3"; // must match EMBED_MODEL in wrangler.jsonc

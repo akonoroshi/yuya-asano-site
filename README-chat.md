@@ -390,13 +390,13 @@ git add src/data/chat/generated/vector-ids.json
 
 Rerun after changing project pages, papers, or FAQ answers. Only changed chunks are embedded.
 
-The **Index dev chat** workflow syncs `site-chat-dev` after changes to project pages, the
-publication catalog, paper notes, or FAQ content on `dev`. Configure the repository variable
-`CHAT_INDEX_CF_ACCOUNT_ID` and the Actions secret `CHAT_INDEX_CF_API_TOKEN` with Workers AI
-Read and Vectorize Write permissions. It reads the default branch's publication catalog too,
-so the next run picks up papers discovered by the Scholar workflow. The weekly and manual
-triggers become available when the workflow file reaches the default branch. The job still
-checks out `dev` and targets the dev index.
+The **Index chat** workflow syncs `site-chat-dev` on `dev` pushes and `site-chat` on
+`main` pushes after changes to project pages, the publication catalog, paper notes, or FAQ
+content. Configure the repository variable `CHAT_INDEX_CF_ACCOUNT_ID` and the Actions secret
+`CHAT_INDEX_CF_API_TOKEN` with Workers AI Read and Vectorize Write permissions. Dev runs also
+read the default branch's publication catalog so they can pick up papers discovered by the
+Scholar workflow. Once merged into `main`, the Monday schedule syncs production after the
+Scholar import. Manual runs sync the index for the selected branch.
 
 For a new catalog entry, the indexer prefers an existing curated or indexed paper. Otherwise,
 it downloads PDFs from ACL Anthology or arXiv and extracts text with Poppler. For other papers
@@ -405,15 +405,14 @@ Add a Markdown note for papers whose full text is unavailable to the automation.
 extracted text are processed on the runner and kept out of Git. The job checks the live index
 before embedding, and retries metadata-only entries on later runs.
 
-With Node and Poppler installed, inspect the live dev plan locally using the same Cloudflare
-credentials as above:
+With Node and Poppler installed, use the same Cloudflare credentials to plan or run a sync.
+Automatic mode defaults to dev. Pass `VECTORIZE_INDEX=site-chat` explicitly to target production:
 
 ```bash
 npm run chat:index -- --auto --plan
 npm run chat:index -- --auto
+VECTORIZE_INDEX=site-chat npm run chat:index -- --auto --plan
 ```
-
-The manual production command above still uses its own manifest.
 
 ### 4. Shino's voice
 
