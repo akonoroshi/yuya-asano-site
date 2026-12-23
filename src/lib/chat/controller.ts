@@ -275,16 +275,14 @@ export class ChatController {
   async ask(text: string, opts: AskOptions): Promise<void> {
     const ctx = this.ctx;
     if (!ctx || this.busy || !text.trim()) return;
-    if (opts.source === "voice" && opts.handsFree) {
-      if (this.confirmation) {
-        for (const alternative of opts.alternatives) {
-          const role = parseConfirm(alternative, this.lang);
-          const chip = this.confirmation.find((choice) => choice.role === role);
-          if (chip) return chip.onPick();
-        }
+    if (this.confirmation && opts.source !== "chip") {
+      for (const alternative of opts.source === "voice" ? opts.alternatives : [text]) {
+        const role = parseConfirm(alternative, this.lang);
+        const choice = this.confirmation.find((chip) => chip.role === role);
+        if (choice) return choice.onPick();
       }
-      if (isSomethingElse(text, this.lang)) return this.backToStart();
     }
+    if (opts.source === "voice" && opts.handsFree && isSomethingElse(text, this.lang)) return this.backToStart();
     this.logQuestion(text);
 
     if (opts.source === "chip") return this.answerFaq(opts.faqId, text);

@@ -26,6 +26,62 @@ const scenarios = {
   ja: { command: "話題を変えて。", question: "浅野さんの研究内容は何ですか？" },
 } as const;
 
+for (const lang of ["en", "ja"] as const) {
+  test(`${lang}: asking as entered after a correction plays the waiting line and sends the original question`, async (t) => {
+    const { question } = scenarios[lang];
+    const strings = chatStrings[lang];
+    const original = lang === "en"
+      ? `I'd like some context about the lab. ${question} Which projects involve robots?`
+      : `ロボットの研究プロジェクトについて調べています。${question} 特に、説明の引き継ぎをどのように調べましたか？`;
+    const ctx: ChatContext = {
+      lang, version: "test", start: [], pages: {},
+      entries: [{ id: "research", text: question, norm: normalizeText(question, lang), ph: "" }],
+      answers: {
+        research: { canonical: question, text: "FAQ reply", parents: [], children: [], alternatives: [], links: [] },
+      },
+      phrases: [], termReadings: {},
+    };
+    const sent: string[] = [];
+    const waitingLines: string[] = [];
+    const onFiller = (event: Event) => {
+      waitingLines.push((event as CustomEvent<{ text: string }>).detail.text);
+    };
+    window.addEventListener("chat:filler", onFiller);
+    t.after(() => window.removeEventListener("chat:filler", onFiller));
+    storage.clear();
+    t.mock.method(globalThis, "fetch", async (input: RequestInfo | URL, init?: RequestInit) => {
+      if (input === `/chat/context.${lang}.json`) return Response.json(ctx);
+      assert.equal(input, "/api/chat");
+      sent.push(JSON.parse(String(init?.body)).messages.at(-1).content);
+      return new Response('data: {"type":"delta","text":"An LLM answer."}\n\n');
+    });
+    let chips: Chip[] = [];
+    const controller = new ChatController(lang, {
+      showQuestion() {},
+      startReply() {
+        return { append() {}, finish() {}, fail: assert.fail };
+      },
+      setChips(list) { chips = list; },
+      setBusy() {},
+    }, strings);
+
+    await controller.load();
+    controller.setVoiceCaptions(true);
+    for (const mode of ["chip", "typed", "voice"] as const) {
+      await controller.ask(original, { source: "typed" });
+      const choice = chips.find((chip) => chip.role === "as-said");
+      assert.ok(choice);
+      if (mode === "chip") await choice.onPick();
+      else if (mode === "typed") await controller.ask(choice.label, { source: "typed" });
+      else await controller.ask(choice.label, { source: "voice", alternatives: [choice.label] });
+      assert.ok(!controller.isAwaitingConfirmation());
+    }
+    assert.deepEqual(sent, [original, original, original]);
+    assert.equal(waitingLines.length, sent.length);
+    assert.ok(waitingLines.every((line) => strings.fillers.includes(line)));
+  });
+}
+
 test("each voiced typed LLM turn gets a waiting line with no immediate repeats", async (t) => {
   const ctx: ChatContext = {
     lang: "en", version: "test", start: [], pages: {},

@@ -309,7 +309,7 @@ const CONFIRM: Record<Lang, Record<ConfirmRole, string[]>> = {
     ],
     "as-said": [
       "no", "nope", "no thanks", "not really", "not quite", "that's not it", "wrong",
-      "ask what i said", "what i said", "the second one", "second one",
+      "ask what i said", "ask what i typed", "what i said", "the second one", "second one",
       "no that's not it", "no that's wrong", "no i didn't",
     ],
     else: ["something else", "something different", "another topic", "a different topic", "change the topic", "change the subject", "let's talk about something else", "can we talk about something else", "something else please", "never mind", "nevermind", "cancel", "forget it", "skip"],
@@ -322,7 +322,8 @@ const CONFIRM: Record<Lang, Record<ConfirmRole, string[]>> = {
     ],
     "as-said": [
       "いいえ", "いや", "ううん", "違います", "ちがいます", "違う", "ちがう", "違いますね",
-      "話したとおり", "話した通り", "いいえ違います", "いや違います", "いやちがいます",
+      "話したとおり", "話した通り", "話したとおりに質問する", "入力したとおりに質問する",
+      "いいえ違います", "いや違います", "いやちがいます",
       "いや違う", "いやちがう", "それじゃないです", "そうじゃないです",
     ],
     else: ["ほかのこと", "他のこと", "別のこと", "べつのこと", "ほかの質問", "他の質問", "別の質問", "ほかの話", "他の話", "別の話", "ほかの話題", "他の話題", "別の話題", "話題を変えて", "話題を変えたい", "別の話をしよう", "ほかのことを話したい", "他のことを話したい", "別のことを話したい", "ほかのことをお願いします", "他のことをお願いします", "別のことをお願いします", "やめます", "やめる", "キャンセル"],
@@ -350,7 +351,7 @@ export function isSomethingElse(text: string, lang: Lang): boolean {
 }
 
 /**
- * A spoken answer to "Did you mean …?". Match the full reply so follow-up questions go through
+ * An answer to "Did you mean …?". Match the full reply so follow-up questions go through
  * as new turns ("no, I meant his ETS internship").
  */
 export function parseConfirm(text: string, lang: Lang): ConfirmRole | null {
