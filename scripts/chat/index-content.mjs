@@ -20,8 +20,12 @@ import { fail, root } from "./lib.mjs";
 const { faq } = await import("../../src/data/chat/faq.ts");
 const { stripTags } = await import("../../src/lib/chat/tags.ts");
 
+const automatic = process.argv.includes("--auto");
+const plan = process.argv.includes("--plan");
 const dryRun = process.argv.includes("--dry-run");
-const INDEX = process.env.VECTORIZE_INDEX ?? "site-chat";
+const INDEX = process.env.VECTORIZE_INDEX ?? (automatic ? "site-chat-dev" : "site-chat");
+if (automatic && INDEX !== "site-chat-dev") fail("--auto targets site-chat-dev");
+if (plan && !automatic) fail("--plan requires --auto");
 if (!/^[a-z0-9-]+$/.test(INDEX)) fail("VECTORIZE_INDEX must use lowercase letters, digits, or hyphens");
 const EMBED_MODEL = "@cf/baai/bge-m3"; // must match EMBED_MODEL in wrangler.jsonc
 const manifestName = INDEX === "site-chat" ? "vector-ids.json" : `vector-ids.${INDEX}.json`;
@@ -110,11 +114,12 @@ function splitLong(para, max) {
   return pieces;
 }
 
-async function mdFiles(dir) {
+async function mdFiles(dir, { optional = false } = {}) {
   try {
     return (await fs.readdir(dir)).filter((f) => /\.mdx?$/.test(f)).map((f) => path.join(dir, f));
-  } catch {
-    return [];
+  } catch (error) {
+    if (optional && error.code === "ENOENT") return [];
+    throw error;
   }
 }
 
@@ -127,7 +132,7 @@ for (const lang of ["en", "ja"]) {
     docs.push({ scope: lang, kind: "project", title: data.title || id, url: `${lang === "ja" ? "/ja" : ""}/projects/${id}/`, text: plain(body) });
   }
 }
-for (const file of await mdFiles(path.join(root, "src/data/chat/papers"))) {
+for (const file of await mdFiles(path.join(root, "src/data/chat/papers"), { optional: true })) {
   const { data, body } = frontmatter(await fs.readFile(file, "utf8"));
   if (!data.title || !data.url) fail(`${path.relative(root, file)}: add "title" and "url" to the frontmatter`);
   docs.push({ scope: "all", kind: "paper", title: data.title, url: data.url, text: plain(body) });
@@ -140,23 +145,36 @@ for (const e of faq) {
 
 /* ---------- Chunks and ids ---------- */
 
-const chunks = [];
-for (const d of docs) {
-  for (const text of chunk(d.title, d.text, MAX_CHARS[d.scope])) {
-    const id = createHash("sha256").update(`${d.scope}|${d.url}|${text}`).digest("hex").slice(0, 40);
-    // faqId lets the Worker suggest follow-up chips related to an LLM answer.
-    chunks.push({ id, text, metadata: { scope: d.scope, kind: d.kind, title: d.title, url: d.url, text, ...(d.faqId ? { faqId: d.faqId } : {}) } });
+function buildChunks(documents) {
+  const chunks = new Map();
+  for (const d of documents) {
+    for (const text of chunk(d.title, d.text, MAX_CHARS[d.scope])) {
+      const id = createHash("sha256").update(`${d.scope}|${d.url}|${text}`).digest("hex").slice(0, 40);
+      const metadata = { scope: d.scope, kind: d.kind, title: d.title, url: d.url, text };
+      if (d.faqId) metadata.faqId = d.faqId;
+      if (d.paperContent) Object.assign(metadata, { paperContent: d.paperContent, paperSource: d.paperSource });
+      chunks.set(id, { id, text, metadata });
+    }
   }
+  return [...chunks.values()];
 }
-const previous = new Set(JSON.parse(await fs.readFile(manifestFile, "utf8").catch(() => "[]")));
+
+const previous = new Set(JSON.parse(await fs.readFile(manifestFile, "utf8").catch((error) => {
+  if (error.code !== "ENOENT") throw error;
+  return "[]";
+})));
+const chunks = buildChunks(docs);
 const current = new Set(chunks.map((c) => c.id));
 const toEmbed = chunks.filter((c) => !previous.has(c.id));
 const toDelete = [...previous].filter((id) => !current.has(id));
 
 const byKind = chunks.reduce((m, c) => ((m[`${c.metadata.kind}/${c.metadata.scope}`] = (m[`${c.metadata.kind}/${c.metadata.scope}`] ?? 0) + 1), m), {});
-console.log(`${docs.length} documents -> ${chunks.length} chunks`, byKind);
-console.log(`${toEmbed.length} to embed, ${toDelete.length} to delete`);
+if (!automatic) {
+  console.log(`${docs.length} documents -> ${chunks.length} chunks`, byKind);
+  console.log(`${toEmbed.length} to embed, ${toDelete.length} to delete`);
+}
 if (dryRun) {
+  if (automatic) fail("Use --auto --plan to check the live dev index without writing.");
   for (const c of toEmbed.slice(0, 5)) console.log(`\n--- ${c.metadata.kind}/${c.metadata.scope} ${c.metadata.url}\n${c.text}`);
   process.exit(0);
 }
@@ -167,32 +185,54 @@ const account = process.env.CF_ACCOUNT_ID ?? fail("set CF_ACCOUNT_ID");
 const token = process.env.CF_API_TOKEN ?? fail("set CF_API_TOKEN");
 const api = `https://api.cloudflare.com/client/v4/accounts/${account}`;
 
-async function call(url, init) {
-  const res = await fetch(url, { ...init, headers: { Authorization: `Bearer ${token}`, ...init.headers } });
+async function call(route, init) {
+  const res = await fetch(api + route, { ...init, signal: AbortSignal.timeout(45_000), headers: { Authorization: `Bearer ${token}`, ...init?.headers } });
   const json = await res.json().catch(() => ({}));
-  if (!res.ok || json.success === false) fail(`${res.status} ${url}\n${JSON.stringify(json.errors ?? json)}`);
+  if (!res.ok || json.success === false) fail(`${res.status} ${route}\n${JSON.stringify(json.errors ?? json)}`);
   return json.result;
 }
 
-for (let i = 0; i < toEmbed.length; i += 50) {
-  const batch = toEmbed.slice(i, i + 50);
-  const result = await call(`${api}/ai/run/${EMBED_MODEL}`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ text: batch.map((c) => c.text) }),
-  });
-  const ndjson = batch
-    .map((c, k) => {
-      const metadata = { ...c.metadata };
-      while (Buffer.byteLength(JSON.stringify(metadata)) > 9000) metadata.text = metadata.text.slice(0, -100); // 10 KiB limit
-      return JSON.stringify({ id: c.id, values: result.data[k], metadata });
-    })
-    .join("\n");
-  await call(`${api}/vectorize/v2/indexes/${INDEX}/upsert`, { method: "POST", headers: { "Content-Type": "application/x-ndjson" }, body: ndjson });
-  console.log(`✓ embedded and upserted ${Math.min(i + 50, toEmbed.length)}/${toEmbed.length}`);
+async function upsert(items) {
+  for (let i = 0; i < items.length; i += 20) {
+    const batch = items.slice(i, i + 20);
+    const result = await call(`/ai/run/${EMBED_MODEL}`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ text: batch.map((c) => c.text) }),
+    });
+    if (result?.data?.length !== batch.length || result.data.some((v) => v.length !== 1024 || !v.every(Number.isFinite))) {
+      throw new Error("Workers AI returned invalid embeddings.");
+    }
+    const ndjson = batch
+      .map((c, k) => {
+        const metadata = { ...c.metadata };
+        while (Buffer.byteLength(JSON.stringify(metadata)) > 9000) metadata.text = metadata.text.slice(0, -100); // 10 KiB limit
+        return JSON.stringify({ id: c.id, values: result.data[k], metadata });
+      })
+      .join("\n");
+    await call(`/vectorize/v2/indexes/${INDEX}/upsert`, { method: "POST", headers: { "Content-Type": "application/x-ndjson" }, body: ndjson });
+    console.log(`✓ embedded and upserted ${Math.min(i + 20, items.length)}/${items.length}`);
+  }
 }
+
+if (automatic) {
+  const { syncLiveIndex } = await import("./sync-live-index.mjs");
+  await syncLiveIndex({
+    index: INDEX,
+    docs,
+    buildChunks,
+    publications: [path.join(root, "src/data/publications.json"), process.env.CHAT_INDEX_EXTRA_PUBLICATIONS],
+    manifestIds: previous,
+    call,
+    upsert,
+    plan,
+  });
+  process.exit(0);
+}
+
+await upsert(toEmbed);
 for (let i = 0; i < toDelete.length; i += 100) {
-  await call(`${api}/vectorize/v2/indexes/${INDEX}/delete_by_ids`, {
+  await call(`/vectorize/v2/indexes/${INDEX}/delete_by_ids`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ ids: toDelete.slice(i, i + 100) }),

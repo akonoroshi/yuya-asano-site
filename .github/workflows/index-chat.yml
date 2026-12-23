@@ -1,0 +1,53 @@
+name: Index dev chat
+
+on:
+  push:
+    branches: [dev]
+    paths:
+      - ".github/workflows/index-chat.yml"
+      - "scripts/chat/**"
+      - "src/content/projects/**"
+      - "src/data/chat/**"
+      - "src/data/publications.json"
+      - "src/lib/chat/tags.ts"
+  workflow_dispatch:
+  schedule:
+    # The existing Scholar import runs on Mondays. GitHub schedules this workflow
+    # only once it exists on the default branch.
+    - cron: "30 14 * * 1"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: site-chat-dev-index
+  cancel-in-progress: false
+
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: dev
+          fetch-depth: 1
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: .nvmrc
+      - name: Read the default-branch publication catalog
+        env:
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+        run: |
+          git fetch --depth=1 origin "$DEFAULT_BRANCH"
+          git show FETCH_HEAD:src/data/publications.json > "$RUNNER_TEMP/chat-publications.json"
+      - name: Install Poppler
+        run: sudo apt-get update && sudo apt-get install -y poppler-utils
+      - name: Sync the dev index
+        env:
+          CF_ACCOUNT_ID: ${{ vars.CHAT_INDEX_CF_ACCOUNT_ID }}
+          CF_API_TOKEN: ${{ secrets.CHAT_INDEX_CF_API_TOKEN }}
+        run: |
+          : "${CF_ACCOUNT_ID:?Set the repository variable CHAT_INDEX_CF_ACCOUNT_ID}"
+          : "${CF_API_TOKEN:?Set the repository secret CHAT_INDEX_CF_API_TOKEN}"
+          CHAT_INDEX_EXTRA_PUBLICATIONS="$RUNNER_TEMP/chat-publications.json" npm run chat:index -- --auto
