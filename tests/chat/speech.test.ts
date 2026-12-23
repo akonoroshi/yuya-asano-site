@@ -40,6 +40,16 @@ test("no curated line reads out an email address", () => {
   }
 });
 
+test("numeric citations are silent and the captions stay aligned", () => {
+  const first = "手が体をすり抜けないようにしています[1]。";
+  const second = "ブラウザでも滑らかに動きます[1, 2]。";
+  assert.deepEqual(spokenSpans("ja", `${first}${second}`), [
+    { unit: "手が体をすり抜けないようにしています。", end: first.length },
+    { unit: "ブラウザでも滑らかに動きます。", end: first.length + second.length },
+  ]);
+  assert.equal(speechText("en", "See [2](/work/) for the 3D demo[1]."), "See 2 for the 3D demo.");
+});
+
 test("Japanese splits after 。！？ and keeps closing brackets with their sentence", () => {
   assert.deepEqual(speechUnits("ja", "「はい。」です！浅野の研究ですか？ええ…そうです。"), ["「はい。」", "です！", "浅野の研究ですか？", "ええ…そうです。"]);
 });
@@ -190,6 +200,18 @@ test("the Worker signs each sentence of a streamed reply, without its tags", asy
   const events = [...(await say.push("[emo:happy:0.6]Hello there. Yuya builds")), ...(await say.push(" LLM systems.")), ...(await say.flush())];
   assert.deepEqual(events.map((e) => (e as { text: string }).text), ["Hello there.", "Yuya builds LLM systems."]);
   assert.ok(events.every((e) => e.type === "say" && e.sig.length > 20 && e.exp > Date.now() / 1000));
+});
+
+test("the Worker leaves chunk-split citations out of the text sent to TTS", async () => {
+  const { env } = mockEnv(() => new Response("x"));
+  const say = new SayStream(env, "ja", true);
+  const first = await say.push("[emo:happy]私のジェスチャーには自己衝突を回避する仕組みがあります[1");
+  const second = await say.push("]。ノートPCのブラウザでも滑らかに動くようになっています[1]。");
+  const rest = await say.flush();
+  assert.deepEqual([...first, ...second, ...rest].map((e) => (e as { text: string }).text), [
+    "私のジェスチャーには自己衝突を回避する仕組みがあります。",
+    "ノートPCのブラウザでも滑らかに動くようになっています。",
+  ]);
 });
 
 test("/api/tts voices a signed sentence once, then serves it from the edge cache", async () => {

@@ -5,7 +5,7 @@
 //
 // A unit is one sentence (very long sentences are cut at a comma). Pronunciation fixes are not
 // applied here: the TTS server applies its lexicon (tts-server/lexicon.json), so the text in a
-// unit is what the visitor reads, minus link targets.
+// unit is what the visitor reads, with links and other visual references adapted for speech.
 //
 // Like everything in src/lib/chat, this file uses only type syntax that Node can strip.
 import type { Lang } from "./types.ts";
@@ -15,6 +15,7 @@ export const MAX_UNIT: Record<Lang, number> = { en: 280, ja: 110 };
 
 
 const LINK_RE = /\[([^\]]+)\]\(((?:https?:\/\/|\/)[^)\s]+)\)/g; // same as the caption's renderText
+const CITATION_RE = /\[\d+(?:[ \t]*[,–-][ \t]*\d+)*\]/g;
 const URL_RE = /\bhttps?:\/\/[^\s)]+/g;
 const EMAIL_RE = /\b[\w.+-]+@[\w-]+(?:\.[\w-]+)+/g;
 
@@ -27,14 +28,14 @@ const ABBREV = new Set(["e.g", "i.e", "etc", "vs", "dr", "mr", "mrs", "ms", "pro
 const EMAIL_AFTER_COLON_RE = /\s*[:：]\s*[\w.+-]+@[\w-]+(?:\.[\w-]+)+/g;
 const EMAIL_SPOKEN: Record<Lang, string> = { en: "the address on screen", ja: "画面のアドレス" };
 
-/** The text as it should be spoken: link labels without their URLs, no email addresses, no bare URLs. */
+/** The text as it should be spoken, with link labels and without citation markers or addresses. */
 export function speechText(lang: Lang, text: string): string {
   return spokenWithMap(lang, text).spoken;
 }
 
 // Sticky versions, tried at each position in one pass (same patterns and priority as above).
 const sticky = (re: RegExp) => new RegExp(re.source, "y");
-const STICKY = { link: sticky(LINK_RE), emailAfterColon: sticky(EMAIL_AFTER_COLON_RE), email: sticky(EMAIL_RE), url: sticky(URL_RE) };
+const STICKY = { link: sticky(LINK_RE), citation: sticky(CITATION_RE), emailAfterColon: sticky(EMAIL_AFTER_COLON_RE), email: sticky(EMAIL_RE), url: sticky(URL_RE) };
 
 /**
  * speechText, plus where each spoken character came from in the displayed text: `map[i]` is the
@@ -70,7 +71,7 @@ function spokenWithMap(lang: Lang, text: string): { spoken: string; map: number[
       const end = i + m[0].length;
       put(EMAIL_SPOKEN[lang], () => end);
       i = end;
-    } else if ((m = at(STICKY.url, i))) {
+    } else if ((m = at(STICKY.url, i) ?? at(STICKY.citation, i))) {
       i += m[0].length;
     } else {
       put(text[i], () => i + 1);
