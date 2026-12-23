@@ -52,8 +52,8 @@ function plain(md) {
   return md
     .replace(/^import .*$/gm, "")
     .replace(/```[\s\S]*?```/g, "")
-    .replace(/<[A-Z][\s\S]*?\/>/g, "") // self-closing components like <Replay ... />
-    .replace(/<\/?[A-Za-z][^>]*>/g, "")
+    // Strip ordinary tags and components while retaining any literal angle brackets as text.
+    .replace(/<\/?[A-Za-z][^<>]*>|[<>]/g, (match) => match === "<" ? "＜" : match === ">" ? "＞" : "")
     .replace(/!\[[^\]]*\]\([^)]*\)/g, "")
     .replace(/\[([^\]]+)\]\([^)]*\)/g, "$1")
     .replace(/[*_`]/g, "")
