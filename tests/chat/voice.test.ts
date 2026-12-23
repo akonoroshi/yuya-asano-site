@@ -3,6 +3,7 @@
 import assert from "node:assert/strict";
 import { beforeEach, test } from "node:test";
 import { speechKey, speechUnits } from "../../src/lib/chat/speech.ts";
+import { chatStrings } from "../../src/data/chat/strings.ts";
 
 const FP = "0123456789abcdef";
 let played: string[] = [];
@@ -78,12 +79,15 @@ g.AudioContext = FakeAudioContext;
 g.fetch = async (url: string, init?: RequestInit) => {
   fetches.push(url);
   if (url === "/voice/manifest.json") {
-    const keys = await Promise.all(clipUnits.map((u) => speechKey(FP, "en", u)));
-    return new Response(JSON.stringify({ version: 1, en: { fingerprint: FP, keys } }));
+    const manifest = Object.fromEntries(await Promise.all((["en", "ja"] as const).map(async (lang) => [
+      lang, { fingerprint: FP, keys: await Promise.all(clipUnits.map((u) => speechKey(FP, lang, u))) },
+    ])));
+    return Response.json(manifest);
   }
-  if (url.startsWith("/voice/en/")) {
-    const key = url.slice("/voice/en/".length, -4);
-    for (const u of clipUnits) if ((await speechKey(FP, "en", u)) === key) return new Response(`clip:${u}`);
+  const clip = /^\/voice\/(en|ja)\/([^/]+)\.mp3$/.exec(url);
+  if (clip) {
+    const lang = clip[1] === "ja" ? "ja" : "en";
+    for (const u of clipUnits) if ((await speechKey(FP, lang, u)) === clip[2]) return new Response(`clip:${u}`);
     return new Response("", { status: 404 });
   }
   if (url === "/api/tts") {
@@ -125,6 +129,22 @@ beforeEach(() => {
 });
 
 const ANSWER = "Yuya Asano is a PhD candidate. He builds LLM systems.";
+
+for (const [lang, enableBeforeReply] of [["en", true], ["en", false], ["ja", true], ["ja", false]] as const) {
+  test(`${lang}: prerecorded unavailable cue plays when Voice is enabled ${enableBeforeReply ? "before" : "during"} the reply`, async () => {
+    if (lang === "ja") player = new VoicePlayer(lang);
+    const text = chatStrings[lang].errors.unavailable;
+    clipUnits = speechUnits(lang, text);
+    if (enableBeforeReply) player.setEnabled(true);
+    emit("chat:reply-start", {});
+    if (!enableBeforeReply) player.setEnabled(true);
+    emit("chat:reply-error", { text });
+    emit("chat:reply-end");
+    await until(() => events.includes("character:speech-end"));
+    assert.deepEqual(played, clipUnits.map((unit) => `clip:${unit}`));
+    assert.equal(ttsBodies.length, 0);
+  });
+}
 
 test("voice is off until turned on, and then a curated reply plays its clips in order", async () => {
   clipUnits = speechUnits("en", ANSWER);

@@ -1,5 +1,6 @@
 // Client for POST /api/chat. Successful replies stream as server-sent events; errors come back
 // as JSON with a non-200 status.
+import { TagStream } from "./tags.ts";
 import type { ApiErrorCode, ChatMessage, Lang, ServerEvent } from "./types.ts";
 
 export class ChatApiError extends Error {
@@ -13,6 +14,7 @@ export class ChatApiError extends Error {
 // Vite replaces import.meta.env.DEV with false in production builds, so the mock below is
 // dropped from them. (The typeof check only matters when Node runs this file, in tests.)
 const DEV = typeof import.meta.env !== "undefined" && import.meta.env.DEV;
+const FIRST_REPLY_TIMEOUT_MS = 30_000;
 
 export async function* streamChat(
   body: { lang: Lang; messages: ChatMessage[] },
@@ -27,45 +29,68 @@ export async function* streamChat(
       return;
     }
   }
-  let res: Response;
+  const deadline = new AbortController();
+  const timer = setTimeout(() => deadline.abort(), FIRST_REPLY_TIMEOUT_MS);
+  const requestSignal = signal ? AbortSignal.any([signal, deadline.signal]) : deadline.signal;
+  const tags = new TagStream();
+  let receivedText = false;
+  let receivedError = false;
   try {
-    res = await fetch("/api/chat", {
+    const res = await fetch("/api/chat", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(body),
-      signal,
+      signal: requestSignal,
     });
-  } catch {
-    throw new ChatApiError("unavailable");
-  }
-  if (!res.ok || !res.body) {
-    const data = (await res.json().catch(() => ({}))) as { error?: ApiErrorCode };
-    throw new ChatApiError(data.error ?? "unavailable");
-  }
-  const reader = res.body.pipeThrough(new TextDecoderStream()).getReader();
-  const cancel = () => void reader.cancel().catch(() => {});
-  signal?.addEventListener("abort", cancel, { once: true });
-  let buf = "";
-  try {
-    for (;;) {
-      signal?.throwIfAborted();
-      const { value, done } = await reader.read();
-      signal?.throwIfAborted();
-      if (done) break;
-      buf += value;
-      let cut: number;
-      while ((cut = buf.indexOf("\n\n")) >= 0) {
-        const block = buf.slice(0, cut);
-        buf = buf.slice(cut + 2);
-        for (const line of block.split("\n")) {
-          signal?.throwIfAborted();
-          if (line.startsWith("data: ")) yield JSON.parse(line.slice(6)) as ServerEvent;
+    if (!res.ok || !res.body) {
+      const data = (await res.json().catch(() => ({}))) as { error?: ApiErrorCode };
+      throw new ChatApiError(data.error ?? "unavailable");
+    }
+    const reader = res.body.pipeThrough(new TextDecoderStream()).getReader();
+    const cancel = () => void reader.cancel().catch(() => {});
+    requestSignal.addEventListener("abort", cancel, { once: true });
+    let buf = "";
+    try {
+      for (;;) {
+        requestSignal.throwIfAborted();
+        const { value, done } = await reader.read();
+        requestSignal.throwIfAborted();
+        if (done) break;
+        buf += value;
+        let cut: number;
+        while ((cut = buf.indexOf("\n\n")) >= 0) {
+          const block = buf.slice(0, cut);
+          buf = buf.slice(cut + 2);
+          for (const line of block.split("\n")) {
+            requestSignal.throwIfAborted();
+            if (!line.startsWith("data: ")) continue;
+            const event = JSON.parse(line.slice(6)) as ServerEvent;
+            if (event.type === "delta" && !receivedText && tags.push(event.text).text.trim()) {
+              receivedText = true;
+              clearTimeout(timer);
+            }
+            if (event.type === "error") receivedError = true;
+            if (event.type === "done") {
+              if (!receivedText && !receivedError) yield { type: "error", code: "unavailable" };
+              yield event;
+              return;
+            }
+            yield event;
+          }
         }
       }
+    } finally {
+      requestSignal.removeEventListener("abort", cancel);
+      cancel();
+      reader.releaseLock();
     }
+    // EOF without a terminal event, even if the connection closed cleanly.
+    if (!receivedError) yield { type: "error", code: receivedText ? "interrupted" : "unavailable" };
+  } catch (error) {
+    signal?.throwIfAborted(); // A visitor's cancellation stays quiet.
+    if (error instanceof ChatApiError) throw error;
+    if (!receivedError) yield { type: "error", code: receivedText ? "interrupted" : "unavailable" };
   } finally {
-    signal?.removeEventListener("abort", cancel);
-    cancel();
-    reader.releaseLock();
+    clearTimeout(timer);
   }
 }

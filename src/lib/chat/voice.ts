@@ -107,7 +107,8 @@ export class VoicePlayer {
         this.addLive(d.text, d.exp, d.sig, d.sentenceSpeech === true, d.audioStream === true);
       }
     });
-    on("chat:reply-error", (d) => this.on && this.open && typeof d.text === "string" && this.addText(d.text, "aside"));
+    // An error is a complete local cue. Voice may have been enabled while the request was pending.
+    on("chat:reply-error", (d) => this.on && !document.hidden && typeof d.text === "string" && this.addText(d.text, "aside"));
     on("chat:reply-end", () => this.close());
     on("chat:filler-cancel", () => this.stop());
     on("voice:barge-in", () => this.stop());

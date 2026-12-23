@@ -27,6 +27,50 @@ const scenarios = {
 } as const;
 
 for (const lang of ["en", "ja"] as const) {
+  test(`${lang}: an empty, dropped, or failed reply shows and cues the same prerecorded fallback`, async (t) => {
+    const ctx: ChatContext = {
+      lang, version: "test", start: [], pages: {}, entries: [], answers: {}, phrases: [], termReadings: {},
+    };
+    const frame = (event: object) => `data: ${JSON.stringify(event)}\n\n`;
+    const meta = frame({ type: "meta", mode: "llm", voice: true });
+    const done = frame({ type: "done" });
+    const unavailable = { type: "error", code: "unavailable" };
+    const responses = [
+      new Response(meta + frame(unavailable) + done),
+      new Response(meta + done),
+      new Response(meta),
+      Response.json({ error: "unavailable" }, { status: 503 }),
+    ];
+    t.mock.method(globalThis, "fetch", async (input: RequestInfo | URL) => {
+      if (input === `/chat/context.${lang}.json`) return Response.json(ctx);
+      assert.equal(input, "/api/chat");
+      const response = responses.shift();
+      assert.ok(response);
+      return response;
+    });
+    const captions: string[] = [];
+    const voiceCues: string[] = [];
+    const onError = (event: Event) => voiceCues.push((event as CustomEvent<{ text: string }>).detail.text);
+    window.addEventListener("chat:reply-error", onError);
+    t.after(() => window.removeEventListener("chat:reply-error", onError));
+    storage.clear();
+    const controller = new ChatController(lang, {
+      showQuestion() {},
+      startReply() {
+        return { append() {}, finish() {}, fail: (text) => captions.push(text) };
+      },
+      setChips() {},
+      setBusy() {},
+    }, chatStrings[lang]);
+    await controller.load();
+    for (let i = 0; i < 4; i++) await controller.ask(`${scenarios[lang].question} ${i + 1}`, { source: "typed" });
+    assert.deepEqual(captions, Array(4).fill(chatStrings[lang].errors.unavailable));
+    assert.deepEqual(voiceCues, captions);
+    assert.equal(responses.length, 0);
+  });
+}
+
+for (const lang of ["en", "ja"] as const) {
   test(`${lang}: asking as entered after a correction plays the waiting line and sends the original question`, async (t) => {
     const { question } = scenarios[lang];
     const strings = chatStrings[lang];
@@ -53,7 +97,7 @@ for (const lang of ["en", "ja"] as const) {
       if (input === `/chat/context.${lang}.json`) return Response.json(ctx);
       assert.equal(input, "/api/chat");
       sent.push(JSON.parse(String(init?.body)).messages.at(-1).content);
-      return new Response('data: {"type":"delta","text":"An LLM answer."}\n\n');
+      return new Response('data: {"type":"delta","text":"An LLM answer."}\n\ndata: {"type":"done"}\n\n');
     });
     let chips: Chip[] = [];
     const controller = new ChatController(lang, {
@@ -101,7 +145,7 @@ test("each voiced typed LLM turn gets a waiting line with no immediate repeats",
   t.mock.method(globalThis, "fetch", async (input: RequestInfo | URL) => {
     if (input === "/chat/context.en.json") return Response.json(ctx);
     assert.equal(input, "/api/chat");
-    return new Response('data: {"type":"delta","text":"An LLM answer."}\n\n');
+    return new Response('data: {"type":"delta","text":"An LLM answer."}\n\ndata: {"type":"done"}\n\n');
   });
   const controller = new ChatController("en", {
     showQuestion() {},
@@ -270,7 +314,7 @@ for (const scripted of [false, true]) {
       const messages = JSON.parse(String(init?.body)).messages;
       if (messages.at(-1).content === nextQuestion) {
         nextMessages = messages;
-        return new Response(frame({ type: "meta", voice: false }) + frame({ type: "delta", text: "The follow-up reply." }));
+        return new Response(frame({ type: "meta", voice: false }) + frame({ type: "delta", text: "The follow-up reply." }) + frame({ type: "done" }));
       }
       requestSignal = init?.signal;
       return new Response(new ReadableStream({
