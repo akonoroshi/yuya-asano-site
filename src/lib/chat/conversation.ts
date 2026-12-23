@@ -357,14 +357,12 @@ export class ConversationListener {
     }
     const text = this.currentText();
 
-    // Is this turn real? While Shino talks, that's also when to stop her voice.
-    const speakingNow = this.vad.speechMs(now);
-    const talking = duringPlayback
-      ? isBargeIn(0, text, this.lang) && [...this.carry, ...this.segments].some((s) => s.alts.length &&
-        (s.final || s.stable || STOP_PHRASES[this.lang].has(s.recognized)) && isBargeIn(0, s.alts[0], this.lang))
-      : isBargeIn(this.spokenMs + speakingNow, text, this.lang);
-    const interrupting = this.shinoSpeaking && !this.bargedThisSpeech &&
-      (duringPlayback ? talking : isBargeIn(speakingNow, text, this.lang));
+    // Mic level alone can be speaker echo, including just after an audio unit ends.
+    // Use it to time turns, but wait for words before retracting or interrupting a reply.
+    const talking = isBargeIn(0, text, this.lang) &&
+      (!duringPlayback || [...this.carry, ...this.segments].some((s) => s.alts.length &&
+        (s.final || s.stable || STOP_PHRASES[this.lang].has(s.recognized)) && isBargeIn(0, s.alts[0], this.lang)));
+    const interrupting = this.shinoSpeaking && !this.bargedThisSpeech && talking;
     if (interrupting && (duringPlayback || STOP_PHRASES[this.lang].has(echoText(text, this.lang)))) {
       // Audible interruptions and stop commands cancel the reply instead of taking back the question.
       this.talkingSignalled = true;

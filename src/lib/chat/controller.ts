@@ -55,10 +55,16 @@ export interface ChatStrings {
   fillers?: string[];
 }
 
+type WaitingLineOptions = {
+  handsFree?: boolean;
+  /** The hands-free turn already requested a waiting line before being retracted. */
+  waitingLineRequested?: boolean;
+};
+
 export type AskOptions =
   | { source: "typed" }
   /** handsFree: asked in conversation mode, so a filler may cover the wait for the LLM. */
-  | { source: "voice"; alternatives: string[]; handsFree?: boolean }
+  | ({ source: "voice"; alternatives: string[] } & WaitingLineOptions)
   | { source: "chip"; faqId: string };
 
 const MAX_CHIPS = 4;
@@ -289,11 +295,12 @@ export class ChatController {
 
     if (opts.source === "chip") return this.answerFaq(opts.faqId, text);
 
+    const voice = opts.source === "voice" ? opts : undefined;
     const input: RouteInput =
       opts.source === "voice" ? { alternatives: opts.alternatives, source: "voice" } : { alternatives: [text], source: "typed" };
 
     const fuzzy = routeFuzzy(input, ctx);
-    if (fuzzy.kind === "faq") return fuzzy.confirm ? this.confirmFaq(fuzzy.id, text) : this.answerFaq(fuzzy.id, text);
+    if (fuzzy.kind === "faq") return fuzzy.confirm ? this.confirmFaq(fuzzy.id, text, voice) : this.answerFaq(fuzzy.id, text);
 
     // Typed, with extra words around a phrasing: suggest it, and let the visitor decide.
     const contained = routeContain(input, ctx);
@@ -303,9 +310,9 @@ export class ChatController {
       this.setBusy(true);
       const phonetic = await this.phonemeRoute(input.alternatives[0]);
       this.setBusy(false);
-      if (phonetic.kind === "faq") return this.confirmFaq(phonetic.id, text);
+      if (phonetic.kind === "faq") return this.confirmFaq(phonetic.id, text, voice);
     }
-    return this.askLlm(text, opts.source === "voice" && !!opts.handsFree);
+    return this.askLlm(text, voice);
   }
 
   /** Call when the Voice setting changes (and once at start). */
@@ -346,14 +353,14 @@ export class ChatController {
   /**
    * Conversation mode guessed the end of a turn too early: the visitor kept talking. If the LLM
    * hasn't started answering yet, cancel the request and take the question back, so it can be
-   * asked again with the rest of what they said. Returns the question, or null if too late.
+   * asked again with the rest of what they said. Carry the waiting-line state across the retry.
    */
-  retractPending(): string | null {
+  retractPending() {
     const f = this.inflight;
     if (!f || f.answering || f.abort.signal.aborted) return null;
     f.retracted = true;
     f.abort.abort();
-    return f.question;
+    return { question: f.question, waitingLineRequested: f.filler };
   }
 
   /** Keep the visible part of the reply and cancel its remaining text and speech. */
@@ -537,13 +544,13 @@ export class ChatController {
   }
 
   /** "Did you mean …?" asked in the caption, answered with chips. Both choices are free until "Ask what I said". */
-  private async confirmFaq(id: string, userText: string) {
+  private async confirmFaq(id: string, userText: string, waiting?: WaitingLineOptions) {
     const ans = this.ctx?.answers[id];
-    if (!ans) return this.askLlm(userText);
+    if (!ans) return this.askLlm(userText, waiting);
     this.setBusy(true);
     const choices: Chip[] = [
       { label: this.strings.yes, kind: "confirm", role: "yes", onPick: () => this.answerFaq(id, ans.canonical) },
-      { label: this.strings.askAsSaid, kind: "confirm", role: "as-said", onPick: () => this.askLlm(userText) },
+      { label: this.strings.askAsSaid, kind: "confirm", role: "as-said", onPick: () => this.askLlm(userText, waiting) },
       { ...this.somethingElseChip(), role: "else" },
     ];
     // Listen for a spoken choice during playback, before the buttons are shown.
@@ -561,14 +568,14 @@ export class ChatController {
     this.view.setChips(choices);
   }
 
-  private async askLlm(text: string, handsFree = false) {
+  private async askLlm(text: string, { handsFree, waitingLineRequested = false }: WaitingLineOptions = {}) {
     if (this.busy) return;
     this.setBusy(true);
     this.view.setChips([]);
     this.history.push({ role: "user", content: text });
     const a = this.view.startReply();
     const inflight: NonNullable<ChatController["inflight"]> = {
-      abort: new AbortController(), question: text, answering: false, retracted: false, filler: false,
+      abort: new AbortController(), question: text, answering: false, retracted: false, filler: waitingLineRequested,
     };
     this.inflight = inflight;
     this.replyAbort = inflight.abort;
@@ -586,7 +593,7 @@ export class ChatController {
     // the caption (and a cue for the voice player), never part of the reply or the history;
     // the system prompt tells the LLM not to open with one of its own.
     const fillers = this.strings.fillers ?? [];
-    if ((this.voiceCaptions || handsFree) && fillers.length) {
+    if (!waitingLineRequested && (this.voiceCaptions || handsFree) && fillers.length) {
       const line = this.vary("filler", fillers);
       inflight.filler = true;
       a.hint?.(line);

@@ -127,6 +127,41 @@ test("conversation filters echo before display and submission, and yields to a s
   assert.deepEqual(submitted, [["What about his teaching?"], ["Tell me about the next project"]]);
 });
 
+test("speaker audio after a waiting clip cannot restart a pending reply on mic level alone", async (t) => {
+  const advance = useClock(t);
+  const playback = new PlaybackEcho("en");
+  const before = bargeIns;
+  let continued = 0;
+  const submitted: string[][] = [];
+  const listener = new ConversationListener("en", [], {
+    onInterim() {}, onStop() {}, onTurnDropped() {},
+    onUserTalking() { continued++; },
+    onTurn: (alternatives) => submitted.push(alternatives),
+  }, playback);
+  t.after(() => listener.stop());
+  micLevel = 0;
+  await listener.start();
+  listener.setSpeaking(true, true);
+  playback.start("Let me see…", 800, performance.now());
+  advance(800);
+  playback.end(performance.now());
+  listener.setSpeaking(true); // The LLM is pending, but the clip has finished.
+  micLevel = 0.1;
+  advance(700);
+  micLevel = 0;
+  const echo = result("Let me see", true);
+  Recognizer.current.onresult?.({ resultIndex: 0, results: [echo] });
+  advance(800);
+  assert.equal(continued, 0);
+  assert.equal(bargeIns, before);
+  assert.deepEqual(submitted, []);
+
+  Recognizer.current.onresult?.({ resultIndex: 1, results: [echo, result("Especially in classrooms", true)] });
+  advance(1000);
+  assert.equal(continued, 1);
+  assert.deepEqual(submitted, [["Especially in classrooms"]]);
+});
+
 test("an immediate follow-up uses mic timing while late playback text is still filtered", async (t) => {
   const advance = useClock(t);
   const interim: string[] = [];
