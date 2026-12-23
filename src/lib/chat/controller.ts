@@ -10,7 +10,6 @@ import { ChatApiError, streamChat } from "./api.ts";
 import { parseTags, stripTags, TagStream, type Tag } from "./tags.ts";
 import { routeContain, routeFuzzy, type RouteInput } from "./route.ts";
 import { CaptionPacer } from "./pacer.ts";
-import { speechUnits } from "./speech.ts";
 import { isSomethingElse, parseConfirm, type ConfirmRole } from "./turn.ts";
 import type { WorkerRequest, WorkerResponse } from "./phoneme.worker.ts";
 import type { ApiErrorCode, ChatContext, ChatMessage, Lang, Link, RouteResult } from "./types.ts";
@@ -57,15 +56,13 @@ export interface ChatStrings {
 }
 
 type WaitingLineOptions = {
-  handsFree?: boolean;
   /** The hands-free turn already started playing a waiting line before being retracted. */
   waitingLineStarted?: boolean;
 };
 
 export type AskOptions =
   | { source: "typed" }
-  /** handsFree: asked in conversation mode, so a filler may cover the wait for the LLM. */
-  | ({ source: "voice"; alternatives: string[] } & WaitingLineOptions)
+  | ({ source: "voice"; alternatives: string[]; handsFree?: boolean } & WaitingLineOptions)
   | { source: "chip"; faqId: string };
 
 const MAX_CHIPS = 4;
@@ -570,7 +567,7 @@ export class ChatController {
     this.view.setChips(choices);
   }
 
-  private async askLlm(text: string, { handsFree, waitingLineStarted = false }: WaitingLineOptions = {}) {
+  private async askLlm(text: string, { waitingLineStarted = false }: WaitingLineOptions = {}) {
     if (this.busy) return;
     this.setBusy(true);
     this.view.setChips([]);
@@ -596,14 +593,14 @@ export class ChatController {
     // the system prompt tells the LLM not to open with one of its own.
     const fillers = this.strings.fillers ?? [];
     let onWaitingAudio: ((e: Event) => void) | undefined;
-    if (!waitingLineStarted && (this.voiceCaptions || handsFree) && fillers.length) {
+    if (!waitingLineStarted && fillers.length) {
       const line = this.vary("filler", fillers);
-      const units = speechUnits(this.lang, line);
       onWaitingAudio = (e) => {
-        const { text, skipped, kind } = (e as CustomEvent<{ text: string; skipped?: boolean; kind?: string }>).detail;
-        if (!skipped && kind === "aside" && units.includes(text)) inflight.waitingLineStarted = true;
+        const { text } = (e as CustomEvent<{ text: string }>).detail;
+        inflight.waitingLineStarted = true;
+        if (!reply && text !== line) a.hint?.(text);
       };
-      window.addEventListener("voice:unit", onWaitingAudio);
+      window.addEventListener("voice:filler-started", onWaitingAudio, { once: true });
       inflight.filler = true;
       a.hint?.(line);
       emit("chat:filler", { text: line });
@@ -696,7 +693,7 @@ export class ChatController {
         emit("chat:reply-error", { text: errorText });
       }
     } finally {
-      if (onWaitingAudio) window.removeEventListener("voice:unit", onWaitingAudio);
+      if (onWaitingAudio) window.removeEventListener("voice:filler-started", onWaitingAudio);
       if (this.inflight === inflight) this.inflight = null;
       if (this.replyAbort === inflight.abort) this.replyAbort = null;
     }

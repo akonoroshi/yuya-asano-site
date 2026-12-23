@@ -13,6 +13,7 @@ let ttsBodies: { text: string; fp: string }[] = [];
 let streamTts: ((text: string) => Promise<Response>) | undefined;
 let scheduled: { start: number; duration: number }[] = [];
 let clipUnits: string[] = []; // units with a pre-recorded clip
+let clipOverride: ((unit: string) => Promise<Response> | undefined) | undefined;
 let ttsStatus = 200;
 let firstTts: Promise<void> | undefined;
 let contextState: "running" | "suspended" = "running";
@@ -87,7 +88,9 @@ g.fetch = async (url: string, init?: RequestInit) => {
   const clip = /^\/voice\/(en|ja)\/([^/]+)\.mp3$/.exec(url);
   if (clip) {
     const lang = clip[1] === "ja" ? "ja" : "en";
-    for (const u of clipUnits) if ((await speechKey(FP, lang, u)) === clip[2]) return new Response(`clip:${u}`);
+    for (const u of clipUnits) {
+      if ((await speechKey(FP, lang, u)) === clip[2]) return clipOverride?.(u) ?? new Response(`clip:${u}`);
+    }
     return new Response("", { status: 404 });
   }
   if (url === "/api/tts") {
@@ -117,6 +120,7 @@ beforeEach(() => {
   fetches = [];
   ttsBodies = [];
   ttsStatus = 200;
+  clipOverride = undefined;
   firstTts = undefined;
   streamTts = undefined;
   scheduled = [];
@@ -241,6 +245,78 @@ test("an LLM reply: the filler first, then each signed sentence (a clip if there
   await until(() => events.includes("character:speech-end"));
   assert.deepEqual(played, ["clip:Let me see…", "live:Yuya Asano is a PhD candidate.", "clip:He builds LLM systems."]);
   assert.deepEqual(ttsBodies.map((b) => [b.text, b.fp]), [["Yuya Asano is a PhD candidate.", FP]]);
+});
+
+for (const lang of ["en", "ja"] as const) {
+  test(`${lang}: a slow waiting clip gives way to a ready clip and the prerecorded fallback`, async () => {
+    if (lang !== "en") player = new VoicePlayer(lang);
+    const [preferred, alternate] = chatStrings[lang].fillers;
+    const fallback = chatStrings[lang].errors.unavailable;
+    const preferredUnits = speechUnits(lang, preferred);
+    const alternateUnits = speechUnits(lang, alternate);
+    const fallbackUnits = speechUnits(lang, fallback);
+    clipUnits = [...preferredUnits, ...alternateUnits, ...fallbackUnits];
+    const delayed = Promise.withResolvers<Response>();
+    clipOverride = (unit) => preferredUnits.includes(unit) ? delayed.promise : undefined;
+    player.setEnabled(true);
+    emit("chat:reply-start");
+    emit("chat:filler", { text: preferred });
+    emit("chat:reply-error", { text: fallback });
+    emit("chat:reply-end");
+    try {
+      await until(() => events.includes("character:speech-end"));
+      assert.deepEqual(played, [...alternateUnits, ...fallbackUnits].map((unit) => `clip:${unit}`));
+      assert.deepEqual(ttsBodies, []);
+    } finally {
+      delayed.resolve(new Response(`clip:${preferredUnits[0]}`));
+    }
+  });
+}
+
+test("an unavailable waiting line cannot block a playable error fallback", async () => {
+  const waiting = chatStrings.en.fillers.flatMap((line) => speechUnits("en", line));
+  const fallback = speechUnits("en", chatStrings.en.errors.unavailable);
+  clipUnits = [...waiting, ...fallback];
+  const delayed = Promise.withResolvers<Response>();
+  clipOverride = (unit) => waiting.includes(unit) ? delayed.promise : undefined;
+  player.setEnabled(true);
+  emit("chat:reply-start");
+  emit("chat:filler", { text: chatStrings.en.fillers[0] });
+  emit("chat:reply-error", { text: chatStrings.en.errors.unavailable });
+  emit("chat:reply-end");
+  try {
+    await until(() => events.includes("character:speech-end"), 2500);
+    assert.deepEqual(played, fallback.map((unit) => `clip:${unit}`));
+  } finally {
+    delayed.resolve(new Response(null, { status: 503 }));
+  }
+});
+
+test("the interrupted-reply fallback bypasses a stalled TTS request and a failed preload", async () => {
+  const fallback = chatStrings.en.errors.interrupted;
+  clipUnits = speechUnits("en", fallback);
+  const attempts = new Map<string, number>();
+  clipOverride = (unit) => {
+    const count = (attempts.get(unit) ?? 0) + 1;
+    attempts.set(unit, count);
+    if (count === 1) return Promise.resolve(new Response(null, { status: 503 }));
+  };
+  player.setEnabled(true);
+  await until(() => attempts.size === clipUnits.length);
+  emit("chat:reply-start");
+  const stalled = Promise.withResolvers<void>();
+  firstTts = stalled.promise;
+  emit("chat:say", { text: "An unfinished answer.", exp: 9e9, sig: "pending" });
+  await until(() => ttsBodies.length === 1);
+  try {
+    emit("chat:reply-error", { text: fallback });
+    emit("chat:reply-end");
+    await until(() => events.includes("character:speech-end"));
+    assert.deepEqual(played, clipUnits.map((unit) => `clip:${unit}`));
+    assert.ok([...attempts.values()].every((count) => count === 2));
+  } finally {
+    stalled.resolve();
+  }
 });
 
 test("talking over Shino stops her and drops the rest", async () => {

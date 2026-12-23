@@ -15,6 +15,7 @@ export class ChatApiError extends Error {
 // dropped from them. (The typeof check only matters when Node runs this file, in tests.)
 const DEV = typeof import.meta.env !== "undefined" && import.meta.env.DEV;
 const FIRST_REPLY_TIMEOUT_MS = 30_000;
+const REPLY_IDLE_TIMEOUT_MS = 10_000;
 
 export async function* streamChat(
   body: { lang: Lang; messages: ChatMessage[] },
@@ -30,7 +31,7 @@ export async function* streamChat(
     }
   }
   const deadline = new AbortController();
-  const timer = setTimeout(() => deadline.abort(), FIRST_REPLY_TIMEOUT_MS);
+  let timer = setTimeout(() => deadline.abort(), FIRST_REPLY_TIMEOUT_MS);
   const requestSignal = signal ? AbortSignal.any([signal, deadline.signal]) : deadline.signal;
   const tags = new TagStream();
   let receivedText = false;
@@ -65,9 +66,10 @@ export async function* streamChat(
             requestSignal.throwIfAborted();
             if (!line.startsWith("data: ")) continue;
             const event = JSON.parse(line.slice(6)) as ServerEvent;
-            if (event.type === "delta" && !receivedText && tags.push(event.text).text.trim()) {
+            if (event.type === "delta" && tags.push(event.text).text.trim()) {
               receivedText = true;
               clearTimeout(timer);
+              timer = setTimeout(() => deadline.abort(), REPLY_IDLE_TIMEOUT_MS);
             }
             if (event.type === "error") receivedError = true;
             if (event.type === "done") {

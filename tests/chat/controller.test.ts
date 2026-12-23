@@ -172,9 +172,7 @@ for (const played of [false, true]) {
     const first = ask(firstQuestion);
     await started;
 
-    window.dispatchEvent(new CustomEvent("voice:unit", {
-      detail: { text: waitingLine, kind: "aside", skipped: !played },
-    }));
+    if (played) window.dispatchEvent(new CustomEvent("voice:filler-started", { detail: { text: waitingLine } }));
     const takenBack = controller.retractPending();
     assert.deepEqual(takenBack, { question: firstQuestion, waitingLineStarted: played });
     await first;
@@ -189,7 +187,7 @@ for (const played of [false, true]) {
   });
 }
 
-test("each voiced typed LLM turn gets a waiting line with no immediate repeats", async (t) => {
+test("typed LLM turns get an immediate waiting message with Voice off or on", async (t) => {
   const ctx: ChatContext = {
     lang: "en", version: "test", start: [], pages: {},
     entries: [], answers: {}, phrases: [], termReadings: {},
@@ -221,15 +219,15 @@ test("each voiced typed LLM turn gets a waiting line with no immediate repeats",
 
   await controller.load();
   await controller.ask("An unfamiliar question", { source: "typed" });
-  assert.deepEqual(fillerEvents, []);
+  assert.deepEqual(fillerEvents, [filler]);
 
   controller.setVoiceCaptions(true);
   const voicedTurn = controller.ask("Another unfamiliar question", { source: "typed" });
-  assert.deepEqual(fillerEvents, [filler]);
+  assert.deepEqual(fillerEvents, [filler, secondFiller]);
   assert.equal(replies.length, 1, "the waiting line is emitted before the new reply");
   await voicedTurn;
   await controller.ask("One more unfamiliar question", { source: "typed" });
-  assert.deepEqual(fillerEvents, [filler, secondFiller]);
+  assert.deepEqual(fillerEvents, [filler, secondFiller, filler]);
   assert.deepEqual(replies, ["An LLM answer.", "An LLM answer.", "An LLM answer."]);
 });
 

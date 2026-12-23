@@ -67,21 +67,39 @@ test("a fetch that stalls before headers yields the fallback", async (t) => {
   assert.deepEqual(await result, [unavailable]);
 });
 
-test("the deadline clears when answer text starts", async (t) => {
+test("a stream that stalls after partial text yields the interrupted fallback", async (t) => {
   t.mock.timers.enable({ apis: ["setTimeout"] });
   const frame = (event: ServerEvent) => new TextEncoder().encode(`data: ${JSON.stringify(event)}\n\n`);
   t.mock.method(globalThis, "fetch", async () => new Response(new ReadableStream({
     start(controller) {
       controller.enqueue(frame(delta));
-      setTimeout(() => {
-        controller.enqueue(frame(done));
-        controller.close();
-      }, 31_000);
     },
   })));
   const stream = streamChat({ lang: "en", messages });
   assert.deepEqual(await stream.next(), { value: delta, done: false });
-  t.mock.timers.tick(31_000);
-  assert.deepEqual(await stream.next(), { value: done, done: false });
+  const waiting = stream.next();
+  t.mock.timers.tick(10_000);
+  assert.deepEqual(await waiting, { value: { type: "error", code: "interrupted" }, done: false });
+  assert.equal((await stream.next()).done, true);
+});
+
+test("continuing answer text refreshes the idle deadline", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  let send!: (event: ServerEvent) => void;
+  t.mock.method(globalThis, "fetch", async () => new Response(new ReadableStream({
+    start(controller) {
+      send = (event) => controller.enqueue(new TextEncoder().encode(`data: ${JSON.stringify(event)}\n\n`));
+      send(delta);
+    },
+  })));
+  const stream = streamChat({ lang: "en", messages });
+  assert.deepEqual((await stream.next()).value, delta);
+  for (let i = 0; i < 4; i++) {
+    t.mock.timers.tick(9000);
+    send(delta);
+    assert.deepEqual((await stream.next()).value, delta);
+  }
+  send(done);
+  assert.deepEqual((await stream.next()).value, done);
   assert.equal((await stream.next()).done, true);
 });

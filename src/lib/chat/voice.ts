@@ -39,6 +39,8 @@ const JA_LOOKAHEAD_MIN_SENTENCE_SECONDS = 4;
 const MAX_LIVE_FAILURES = 2; // then stop asking the server for the rest of the page view
 const CLIP_CACHE = 64;
 const CLIP_TIMEOUT_MS = 5000;
+const PREFERRED_WAITING_LINE_MS = 250;
+const WAITING_LINE_TIMEOUT_MS = 1200;
 const LIVE_TIMEOUT_MS = 25_000;
 const STREAM_TIMEOUT_MS = 65_000;
 const BACKCHANNEL_VOLUME = 0.6; // softer than her replies: she's listening, not taking the turn
@@ -54,7 +56,10 @@ interface Segment {
   text: string;
   buffer: Promise<LiveAudio | null>;
   kind?: "live" | "aside";
+  waitingLine?: string;
 }
+
+type QueuedSegment = Segment | { waiting: Promise<Segment[]> };
 
 const emit = (name: string, detail?: unknown) => window.dispatchEvent(new CustomEvent(name, { detail }));
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
@@ -68,7 +73,7 @@ export class VoicePlayer {
   private manifest: Promise<VoiceManifest | null> | null = null;
   private clips = new Map<string, Promise<AudioBuffer | null>>();
   private gen = 0; // bumped on every stop: running loops and pending fetches for older replies give up
-  private queue: Segment[] = [];
+  private queue: QueuedSegment[] = [];
   private open = false; // the current reply may still add units
   private playing = false;
   private speaking = false;
@@ -92,7 +97,7 @@ export class VoicePlayer {
     } catch {
       /* storage disabled: voice starts off on every page */
     }
-    if (this.on) this.loadManifest();
+    if (this.on) this.preloadStatusClips();
 
     const on = (name: string, fn: (detail: Record<string, unknown>) => void) =>
       window.addEventListener(name, (e) => fn(((e as CustomEvent).detail ?? {}) as Record<string, unknown>));
@@ -101,14 +106,22 @@ export class VoicePlayer {
       this.begin();
       if (typeof d.text === "string") this.addText(d.text);
     });
-    on("chat:filler", (d) => this.on && this.open && typeof d.text === "string" && this.addText(d.text, "aside"));
+    on("chat:filler", (d) => {
+      if (this.on && this.open && typeof d.text === "string") this.enqueue({ waiting: this.waitingSegments(d.text) });
+    });
     on("chat:say", (d) => {
       if (this.on && this.open && typeof d.text === "string" && typeof d.exp === "number" && typeof d.sig === "string") {
         this.addLive(d.text, d.exp, d.sig, d.sentenceSpeech === true, d.audioStream === true);
       }
     });
     // An error is a complete local cue. Voice may have been enabled while the request was pending.
-    on("chat:reply-error", (d) => this.on && !document.hidden && typeof d.text === "string" && this.addText(d.text, "aside"));
+    on("chat:reply-error", (d) => {
+      if (!this.on || document.hidden || typeof d.text !== "string") return;
+      // A failed answer must not leave the local fallback behind pending TTS requests.
+      this.liveAbort.abort();
+      this.queue = this.queue.filter((segment) => !("kind" in segment && segment.kind === "live"));
+      this.addText(d.text, "aside");
+    });
     on("chat:reply-end", () => this.close());
     on("chat:filler-cancel", () => this.stop());
     on("voice:barge-in", () => this.stop());
@@ -162,7 +175,7 @@ export class VoicePlayer {
     }
     if (on) {
       this.unlock();
-      this.loadManifest();
+      this.preloadStatusClips();
     } else this.stop();
     emit("character:voice-state", { enabled: on });
   }
@@ -184,7 +197,11 @@ export class VoicePlayer {
         const v = m?.[this.lang];
         return v?.fingerprint ? { fingerprint: v.fingerprint, keys: new Set(v.keys ?? []) } : null;
       })
-      .catch(() => null);
+      .catch(() => null)
+      .then((manifest) => {
+        if (!manifest) this.manifest = null;
+        return manifest;
+      });
     return this.manifest;
   }
 
@@ -210,7 +227,11 @@ export class VoicePlayer {
   }
 
   private push(text: string, buffer: Promise<LiveAudio | null>, kind?: Segment["kind"]) {
-    this.queue.push({ text, buffer, kind });
+    this.enqueue({ text, buffer, kind });
+  }
+
+  private enqueue(segment: QueuedSegment) {
+    this.queue.push(segment);
     this.notify();
     if (!this.playing) {
       this.playing = true;
@@ -221,6 +242,37 @@ export class VoicePlayer {
 
   private addText(text: string, kind?: "aside") {
     for (const unit of speechUnits(this.lang, text)) this.push(unit, this.clip(unit), kind);
+  }
+
+  private preloadStatusClips() {
+    const { fillers, errors } = chatStrings[this.lang];
+    for (const line of [...fillers, errors.unavailable, errors.interrupted]) {
+      for (const unit of speechUnits(this.lang, line)) void this.clip(unit);
+    }
+  }
+
+  private async waitingSegments(preferred: string): Promise<Segment[]> {
+    const load = async (line: string): Promise<Segment[]> => {
+      const units = speechUnits(this.lang, line);
+      const buffers = await Promise.all(units.map((unit) => this.clip(unit)));
+      if (!units.length || buffers.some((buffer) => !buffer)) return [];
+      return units.map((text, index) => ({
+        text, buffer: Promise.resolve(buffers[index]), kind: "aside",
+        waitingLine: index === 0 ? line : undefined,
+      }));
+    };
+    const selected = load(preferred);
+    const alternatives = chatStrings[this.lang].fillers.filter((line) => line !== preferred).map(load);
+    const available = Promise.any([selected, ...alternatives].map(async (candidate) => {
+      const segments = await candidate;
+      if (!segments.length) throw new Error("Waiting clip unavailable");
+      return segments;
+    })).catch(() => []);
+    return Promise.race([
+      Promise.race([selected, sleep(PREFERRED_WAITING_LINE_MS).then(() => [])])
+        .then((segments) => segments.length ? segments : available),
+      sleep(WAITING_LINE_TIMEOUT_MS).then(() => []),
+    ]);
   }
 
   private addLive(unit: string, exp: number, sig: string, sentenceSpeech: boolean, audioStream: boolean) {
@@ -238,7 +290,12 @@ export class VoicePlayer {
     if (sentenceSpeech) this.pendingSynthesis = buffer.then(async (audio) => {
       if (audio instanceof PcmSpeech) await audio.waitForSuccessor();
     }, () => {});
-    this.push(unit, buffer, "live");
+    this.push(unit, new Promise((resolve) => {
+      const aborted = () => resolve(null);
+      if (signal.aborted) return aborted();
+      signal.addEventListener("abort", aborted, { once: true });
+      void buffer.then(resolve, aborted).finally(() => signal.removeEventListener("abort", aborted));
+    }), "live");
   }
 
   /** The pre-recorded clip for a unit, or null if there is none. */
@@ -255,7 +312,10 @@ export class VoicePlayer {
       clip = fetch(`/voice/${this.lang}/${key}.mp3`, { signal: AbortSignal.timeout(CLIP_TIMEOUT_MS) })
         .then((r) => (r.ok ? r.arrayBuffer() : Promise.reject(new Error(String(r.status)))))
         .then((b) => this.context().decodeAudioData(b))
-        .catch(() => null);
+        .catch(() => {
+          this.clips.delete(key);
+          return null;
+        });
       this.clips.set(key, clip);
       if (this.clips.size > CLIP_CACHE) this.clips.delete(this.clips.keys().next().value!);
     }
@@ -312,6 +372,12 @@ export class VoicePlayer {
         await new Promise<void>((r) => (this.wake = r));
         continue;
       }
+      if ("waiting" in seg) {
+        const segments = await seg.waiting;
+        if (gen !== this.gen) return;
+        this.queue.unshift(...segments);
+        continue;
+      }
       const buffer = await seg.buffer;
       if (gen !== this.gen) return;
       if (!buffer) {
@@ -325,7 +391,7 @@ export class VoicePlayer {
         const next = this.queue[0];
         // Build a little extra lead once, while synthesis continues in order.
         // Single-sentence replies and an already-ready successor start immediately.
-        if (next) {
+        if (next && "buffer" in next) {
           // A longer Japanese opener leaves more time for the queued sentence
           // to become ready. Each sentence still has to pass its PCM lead check.
           const lookahead = this.lang === "ja" && (buffer.plannedDuration ?? 0) >= JA_LOOKAHEAD_MIN_SENTENCE_SECONDS
@@ -436,7 +502,7 @@ export class VoicePlayer {
   }
 
   /** Plays one buffer to the end. Returns false if audio isn't allowed yet (no gesture). */
-  private async play({ text, kind }: Segment, buffer: AudioBuffer, gen: number): Promise<boolean> {
+  private async play({ text, kind, waitingLine }: Segment, buffer: AudioBuffer, gen: number): Promise<boolean> {
     const ctx = this.context();
     if (ctx.state !== "running") await Promise.race([ctx.resume().catch(() => {}), sleep(1000)]);
     if (ctx.state !== "running" || gen !== this.gen) {
@@ -454,6 +520,7 @@ export class VoicePlayer {
     await new Promise<void>((resolve) => {
       src.onended = () => resolve();
       src.start();
+      if (waitingLine) emit("voice:filler-started", { text: waitingLine });
       emit("voice:unit", { text, ms: buffer.duration * 1000, kind });
     });
     if (this.source === src) this.source = null;
