@@ -69,3 +69,5 @@ export default defineConfig({
     }),
   },
 });
+
+// Temporary PR comment to verify the preview build setup.
