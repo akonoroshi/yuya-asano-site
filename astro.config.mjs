@@ -69,3 +69,5 @@ export default defineConfig({
     }),
   },
 });
+
+// Temporary Cloudflare verification with the current npm dependencies.
