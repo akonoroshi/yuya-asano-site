@@ -156,8 +156,9 @@ async function saveTrimmedClip(file, recording) {
     const start = Math.max(0, leading - EDGE_PADDING);
     const end = Math.min(duration, trailing + EDGE_PADDING);
     if (start > 0 || end < duration) {
+      // Repack cropped float frames as planar PCM so libmp3lame receives padded planes.
       await exec("ffmpeg", [
-        ...inputArgs, "-loglevel", "error", "-af", `atrim=start=${start}:end=${end},asetpts=PTS-STARTPTS`,
+        ...inputArgs, "-loglevel", "error", "-af", `atrim=start=${start}:end=${end},asetpts=PTS-STARTPTS,aformat=sample_fmts=s16p`,
         "-c:a", "libmp3lame", "-b:a", "48k", "-f", "mp3", output,
       ]);
       await fs.rename(output, file);
