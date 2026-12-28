@@ -39,5 +39,14 @@
     "@types/react": "^19.3.4",
     "@types/react-dom": "^19.3.0",
     "wrangler": "^4.176.0"
+  },
+  "overrides": {
+    "svgo": {
+      "css-select": {
+        ".": "^7.0.0",
+        "domutils": "^4.1.0"
+      },
+      "css-what": "^8.1.0"
+    }
   }
 }
