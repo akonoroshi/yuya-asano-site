@@ -15,6 +15,7 @@
 import { createHash } from "node:crypto";
 import fs from "node:fs/promises";
 import path from "node:path";
+import { setTimeout as pause } from "node:timers/promises";
 import { fail, root } from "./lib.mjs";
 
 const { faq } = await import("../../src/data/chat/faq.ts");
@@ -188,10 +189,38 @@ const token = process.env.CF_API_TOKEN ?? fail("set CF_API_TOKEN");
 const api = `https://api.cloudflare.com/client/v4/accounts/${account}`;
 
 async function call(route, init) {
-  const res = await fetch(api + route, { ...init, signal: AbortSignal.timeout(45_000), headers: { Authorization: `Bearer ${token}`, ...init?.headers } });
-  const json = await res.json().catch(() => ({}));
-  if (!res.ok || json.success === false) fail(`${res.status} ${route}\n${JSON.stringify(json.errors ?? json)}`);
-  return json.result;
+  // Vectorize's get_by_ids is a read even though it takes a POST body.
+  const readOnly = (init?.method ?? "GET") === "GET" || route.endsWith("/get_by_ids");
+  const maxRetries = readOnly ? 3 : 0;
+  const headers = { Authorization: `Bearer ${token}`, ...init?.headers };
+  for (let attempt = 0; ; attempt++) {
+    let res;
+    let failure;
+    try {
+      res = await fetch(api + route, { ...init, headers, signal: AbortSignal.timeout(45_000) });
+    } catch (error) {
+      failure = error.cause?.code ?? error.message;
+    }
+    if (res) {
+      const transient = res.status === 429 || [500, 502, 503, 504].includes(res.status) ||
+        (res.status >= 520 && res.status <= 527);
+      if (!transient || attempt === maxRetries) {
+        const json = await res.json().catch(() => null);
+        if (!res.ok || json?.success === false) {
+          const details = json ? `\n${JSON.stringify(json.errors ?? json)}` : "";
+          fail(`HTTP ${res.status} ${route}${details}`);
+        }
+        if (!json) fail(`Invalid JSON from Cloudflare for ${route}`);
+        return json.result;
+      }
+      await res.body?.cancel().catch(() => {});
+      failure = `HTTP ${res.status}`;
+    }
+    if (attempt === maxRetries) fail(`${failure} ${route}`);
+    const seconds = 2 ** attempt;
+    console.warn(`${failure} ${route}. Retrying in ${seconds}s (${attempt + 1}/${maxRetries}).`);
+    await pause(seconds * 1000);
+  }
 }
 
 async function upsert(items) {
