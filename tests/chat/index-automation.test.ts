@@ -1,10 +1,42 @@
 import assert from "node:assert/strict";
+import { execFile } from "node:child_process";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
+import { promisify } from "node:util";
 import { readPublications } from "../../scripts/chat/publication-content.mjs";
 import { syncLiveIndex } from "../../scripts/chat/sync-live-index.mjs";
+
+test("the index CLI recovers from a Vectorize gateway timeout during a live scan", async () => {
+  const mockFetch = `
+    let listAttempts = 0;
+    globalThis.fetch = async (url, init) => {
+      const { hostname, pathname } = new URL(url);
+      if (hostname === "aclanthology.org" || hostname === "arxiv.org" || hostname === "api.crossref.org") {
+        return new Response(null, { status: 404 });
+      }
+      if (hostname !== "api.cloudflare.com" || init.method) throw new Error(\`Unexpected request: \${url}\`);
+      if (pathname.endsWith("/metadata_index/list")) {
+        return Response.json({ result: { metadataIndexes: [{ propertyName: "scope", indexType: "String" }] } });
+      }
+      if (pathname.endsWith("/site-chat/list")) {
+        if (++listAttempts === 1) return new Response("Gateway timeout", { status: 504 });
+        return Response.json({ result: { vectors: [] } });
+      }
+      throw new Error(\`Unexpected request: \${url}\`);
+    };
+  `;
+  const { stdout, stderr } = await promisify(execFile)(process.execPath, [
+    "--import", `data:text/javascript,${encodeURIComponent(mockFetch)}`,
+    "scripts/chat/index-content.mjs", "--auto", "--plan",
+  ], {
+    cwd: new URL("../../", import.meta.url),
+    env: { ...process.env, CF_ACCOUNT_ID: "test", CF_API_TOKEN: "test", VECTORIZE_INDEX: "site-chat", CHAT_INDEX_EXTRA_PUBLICATIONS: "" },
+  });
+  assert.match(stderr, /HTTP 504 .*\/site-chat\/list\?count=1000\. Retrying in 1s/);
+  assert.match(stdout, /site-chat: \d+ new chunks, 0 obsolete chunks/);
+});
 
 test("catalog merge respects dev edits and hidden papers", async (t) => {
   const dir = await mkdtemp(path.join(tmpdir(), "chat-catalog-test-"));
