@@ -27,7 +27,7 @@
   },
   "dependencies": {
     "@astrojs/sitemap": "^3.7.8",
-    "@fontsource-variable/hanken-grotesk": "^5.3.1",
+    "@fontsource-variable/hanken-grotesk": "^6.0.1",
     "@tonari/characters": "github:akonoroshi/vrm-characters#a2d208668c03e058d99e9b2e16e2d9c7dc5772b9",
     "astro": "^7.5.2",
     "cmu-pronouncing-dictionary": "^3.0.0",
